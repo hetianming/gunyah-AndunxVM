@@ -69,6 +69,14 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.App.Light" />
 
+        <!-- 内置 SSH 终端：从宿主机 SSH 连进 Linux guest 的命令行 -->
+        <activity
+            android:name=".SshTerminalActivity"
+            android:exported="false"
+            android:label="SSH 终端"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <!-- 启动控制台：实时 boot.log + 检测 UEFI 自动进显示器 -->
         <activity
             android:name=".BootActivity"

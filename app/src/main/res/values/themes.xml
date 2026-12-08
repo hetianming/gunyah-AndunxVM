@@ -11,23 +11,38 @@
     </style>
 
     <!-- AndnuxVM 主页：浅色自然风，状态栏跟随浅底用深色图标 -->
+    <!-- v3.0.80：全局字体改 Inter（观感接近 iOS San Francisco），中文自动回退系统字体 -->
     <style name="Theme.App.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F4F6F9</item>
-        <item name="android:statusBarColor">#F4F6F9</item>
-        <item name="android:navigationBarColor">#F4F6F9</item>
+        <item name="android:windowBackground">#F4F4F8</item>
+        <item name="android:statusBarColor">#F4F4F8</item>
+        <item name="android:navigationBarColor">#F4F4F8</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
+        <item name="android:fontFamily">@font/inter_regular</item>
+        <item name="android:textViewStyle">@style/AndnuxTextView</item>
+        <item name="android:buttonStyle">@style/AndnuxButton</item>
     </style>
 
-    <!-- AndnuxVM 主页：夜间模式（WorkBuddy 同款深色），深色底 + 浅色图标 -->
+    <!-- AndnuxVM 主页：夜间模式，深色底 + 浅色图标 -->
     <style name="Theme.App.Night" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#12161F</item>
-        <item name="android:statusBarColor">#12161F</item>
-        <item name="android:navigationBarColor">#12161F</item>
+        <item name="android:windowBackground">#1C1C1E</item>
+        <item name="android:statusBarColor">#1C1C1E</item>
+        <item name="android:navigationBarColor">#1C1C1E</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:forceDarkAllowed">false</item>
+        <item name="android:fontFamily">@font/inter_regular</item>
+        <item name="android:textViewStyle">@style/AndnuxTextView</item>
+        <item name="android:buttonStyle">@style/AndnuxButton</item>
+    </style>
+
+    <!-- iOS 观感基础控件样式：统一 Inter 字体 -->
+    <style name="AndnuxTextView" parent="@android:style/Widget.Material.TextView">
+        <item name="android:fontFamily">@font/inter_regular</item>
+    </style>
+    <style name="AndnuxButton" parent="@android:style/Widget.Material.Button">
+        <item name="android:fontFamily">@font/inter_medium</item>
     </style>
 
     <!--
@@ -52,5 +67,12 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+    <!-- v3.1.04：只用窗口进入动画（第一帧即缩小透明态，直接弹出）；
+         退出改由代码手动播放（卡片缩小淡出 + dim 同步淡出），避免 dismiss 时 exit 动画不播放导致闪屏 -->
+    <style name="ConfigPopupAnim" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/popup_enter</item>
+        <item name="android:windowExitAnimation">@anim/popup_noop</item>
     </style>
 </resources>

@@ -103,14 +103,22 @@ object ImeKeyBridge {
         else -> null
     }
 
-    /** 逐个字符发出：Shift↓ → 键↓ → 键↑ → Shift↑（与已验证的 sendKeyTap 顺序一致）。 */
-    fun type(text: String, sink: OutputStream) {
+    /**
+     * v3.0.27：逐个字符发出，字符间留 [delayMs] 让 guest 的键盘子系统消化。
+     *
+     * 关键修复：输入法「粘贴」会把整段文本（如 `sudo dnf install -y openssh-server`）
+     * 一次性 commitText 进来。旧版无延时连发几十个 evdev 键，guest 的 bash/Konsole
+     * 来不及处理，表现为丢字符 / 命令错乱 / 粘贴「没反应」。加延时后长串粘贴可靠。
+     * 调用方须在后台线程执行（本方法会 sleep）。
+     */
+    fun type(text: String, sink: OutputStream, delayMs: Long = 18L) {
         for (c in text) {
             val (code, needShift) = map(c) ?: continue
             if (needShift) EvdevEncoder.sendKey(sink, SHIFT.toShort(), true)
             EvdevEncoder.sendKey(sink, code.toShort(), true)
             EvdevEncoder.sendKey(sink, code.toShort(), false)
             if (needShift) EvdevEncoder.sendKey(sink, SHIFT.toShort(), false)
+            try { Thread.sleep(delayMs) } catch (_: InterruptedException) { break }
         }
     }
 
@@ -135,6 +143,13 @@ class ImeCaptureEditText @JvmOverloads constructor(
     /** 由 Activity 注入：返回当前 guest 键盘通道的输出流。 */
     var sinkProvider: (() -> OutputStream)? = null
 
+    /**
+     * v3.0.27：单线程串行执行键入。输入法 commitText 跑在 binder 线程上，
+     * 不能在里面 sleep（会卡住输入法）；且多次粘贴必须串行，否则 Shift/字符乱序。
+     */
+    private val typeThread = android.os.HandlerThread("ime-type").apply { start() }
+    private val typeHandler = android.os.Handler(typeThread.looper)
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val base = super.onCreateInputConnection(outAttrs) ?: return null
         outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT
@@ -143,7 +158,8 @@ class ImeCaptureEditText @JvmOverloads constructor(
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 if (!text.isNullOrEmpty()) {
                     val sink = sinkProvider?.invoke()
-                    if (sink != null) ImeKeyBridge.type(text.toString(), sink)
+                    val str = text.toString()
+                    if (sink != null) typeHandler.post { ImeKeyBridge.type(str, sink) }
                 }
                 // 不写入内容：setComposingText 后清空，保持输入框永远为空。
                 clearComposingText()
@@ -158,7 +174,12 @@ class ImeCaptureEditText @JvmOverloads constructor(
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
                 val sink = sinkProvider?.invoke()
                 if (sink != null && beforeLength > 0) {
-                    repeat(beforeLength) { ImeKeyBridge.backspace(sink) }
+                    typeHandler.post {
+                        repeat(beforeLength) {
+                            ImeKeyBridge.backspace(sink)
+                            try { Thread.sleep(12L) } catch (_: InterruptedException) { return@post }
+                        }
+                    }
                 }
                 return true
             }

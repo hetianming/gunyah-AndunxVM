@@ -13,8 +13,8 @@ android {
         applicationId = "com.gunyah.andnuxvm"
         minSdk = 28
         targetSdk = 28
-        versionCode = 53
-        versionName = "3.0.25"
+        versionCode = 134
+        versionName = "3.1.07"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -99,4 +99,6 @@ dependencies {
     // v1.9.56：DroidVM vmpkg 解包——zstd（AAR 含 arm64-v8a .so）+ xz
     implementation("com.github.luben:zstd-jni:1.5.7-11@aar") { isTransitive = true }
     implementation("org.tukaani:xz:1.10")
+    // v3.0.26：内置 SSH 终端（纯 Java，无 native 依赖）
+    implementation("com.jcraft:jsch:0.1.55")
 }

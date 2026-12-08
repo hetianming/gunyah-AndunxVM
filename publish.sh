@@ -11,8 +11,8 @@ if [ -z "$TOKEN" ]; then
 fi
 
 REPO="hetianming/gunyah-AndunxVM"
-TAG="v3.0.25"
-APK="releases/AndnuxVM-v3.0.25.apk"
+TAG="v3.1.07"
+APK="releases/AndnuxVM-v3.1.07.apk"
 cd "$(dirname "$0")"
 
 # 无论成功失败，退出时都把 remote 恢复成不带 token 的干净地址
@@ -28,11 +28,15 @@ git push -u origin main
 echo "==> 2/3 创建 Release $TAG"
 BODY="AndnuxVM ${TAG}
 
-本次更新：
-- 修复 5G 大页池内存未生效：VM 预设 6144MB > 池 5120MB 会被降档到 2816MB，现统一改为 5120MB；实测 Fedora 45「关于此系统」显示 5.0 GiB 内存
-- 大页池配置补全 pool_want_with_cma / cma_movable_lever=hook / boot_acquire=2；启动脚本放宽 MemAvailable 降档条件，池已备且可用大页 >=1024 即判定就绪
-- 使用说明按钮移到圈圈下方文字同行左下角，深色模式反白；卡片边框统一中性灰并加粗
-- 延续 v3.0.21：换源稳定性修复、QQ 讨论组应用内打开并拉起客户端、启动检测 GitHub 更新 + ROOT 静默安装
+本次更新（v3.0.93 → v3.1.07）：
+- 全新桌面图标：重绘自适应图标，补齐 hdpi/mdpi/xhdpi/xxhdpi/xxxhdpi 五档 ic_launcher 与前景层
+- 新增虚拟机自定义配置：CPU 1–8 核滑杆、内存 2048–8192MB、虚拟网卡/声卡/触摸/自动全屏、硬盘/光盘优先引导，支持取消/确定
+- 设置页改为 Activity 内全屏覆盖层，去掉状态栏分隔线与顶部空白；配置弹窗带进入/退出动画，状态栏融入 APP 主题
+- iOS27 风格界面：白卡黑字、液态玻璃、iOS 字体；Linux/Windows 使用说明已同步新增项
+- Windows 启动三模式（PE 装系统 / ISO 启动 / 系统盘直启）各自独立
+- 修复自定义配置设 6 核仍显示 4 核的问题
+- 老系统兼容：弱化 crosvm binder 符号，修复部分 Android 找不到 so 导致的黑屏
+- 延续 vmpkg 备份恢复、GPU 显示模式等
 
 高通 Gunyah + crosvm 运行 Linux ARM64，详见 README。"
 REL=$(curl -sS -X POST -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \

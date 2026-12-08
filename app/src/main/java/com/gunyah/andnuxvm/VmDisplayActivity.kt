@@ -46,6 +46,7 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
+import com.gunyah.andnuxvm.core.NiceToast
 import android.crosvm.ICrosvmAndroidDisplayService
 import com.gunyah.andnuxvm.core.EvdevEncoder
 import com.gunyah.andnuxvm.core.GunyahManager
@@ -777,7 +778,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
         Log.w(TAG, "display fallback triggered: $reason")
         // 本 APP 原生显示模式不启动 VNC server，没有内置 VNC 查看器；
         // 兜底只记录原因并退出显示器页，退回配置页让用户重进，不修改持久配置。
-        Toast.makeText(this, "原生显示未就绪（$reason）· 请返回重进或重启 VM", Toast.LENGTH_LONG).show()
+        NiceToast.makeText(this, "原生显示未就绪（$reason）· 请返回重进或重启 VM", Toast.LENGTH_LONG).show()
         finish()
     }
 
@@ -1563,7 +1564,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
             alpha = if (cursorVisible) 1f else 0.4f
         }
         updateCursorOverlay()
-        Toast.makeText(
+        NiceToast.makeText(
             this,
             if (cursorVisible)
                 Lang.t("软件箭头：开（本次有效；没指针的固件/GRUB 界面用）")
@@ -1582,7 +1583,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
         }
         updateCursorOverlay()
         val tail = if (cursorVisible) "" else Lang.t("（箭头当前为关，点按「指针」打开后可见）")
-        Toast.makeText(
+        NiceToast.makeText(
             this,
             "软件光标大小：${CURSOR_SIZE_NAMES[cursorSizeIdx]}（×${CURSOR_SCALES[cursorSizeIdx]}）$tail",
             Toast.LENGTH_SHORT
@@ -2566,7 +2567,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
         }
         if (displayLocked) applySoftLock() else clearSoftLock()
         applyLockState()
-        Toast.makeText(
+        NiceToast.makeText(
             this,
             if (displayLocked)
                 Lang.t("🔒 已上锁（系统级屏幕固定）：上下左右宿主机手势全锁，状态栏下拉/返回桌面全部拦截。点 🔓 解锁")
@@ -2815,7 +2816,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
 
     private fun showLockToast() {
         lockToast?.cancel()
-        lockToast = Toast.makeText(
+        lockToast = NiceToast.makeText(
             this, Lang.t("🔒 已上锁（防误退）：点工具条 🔓 解锁后返回键才生效；屏幕底部仍可正常点"), Toast.LENGTH_SHORT
         )
         lockToast?.show()
@@ -3016,7 +3017,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
         kbRotation = (kbRotation + 90) % 360
         applyKbRotation()
         rotateBtn?.text = "旋转 ${kbRotation}°"
-        Toast.makeText(
+        NiceToast.makeText(
             this,
             "键盘 ${kbRotation}°：0°贴底 / 90°贴左 / 180°贴顶 / 270°贴右（与手机方向无关）",
             Toast.LENGTH_SHORT
@@ -3149,7 +3150,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
             it.visibility = if (it.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
         numBtn?.text = numpadLabel()
-        Toast.makeText(
+        NiceToast.makeText(
             this,
             if (numpadView?.visibility == View.GONE) "小键盘已折叠" else "小键盘已展开：数字键直接出数字（不受 NumLock 影响）",
             Toast.LENGTH_SHORT
@@ -3186,7 +3187,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
                 .append(if (r.getOrNull(2) == true) "✓" else "✗")
                 .append(if (r.getOrNull(3) == true) "✓" else "✗")
         }
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        NiceToast.makeText(this, msg, Toast.LENGTH_LONG).show()
     }
 
     // ---------------- 输入模式切换（v2.0.7） ----------------
@@ -3215,7 +3216,7 @@ class VmDisplayActivity : BaseActivity(), SurfaceHolder.Callback {
                 .putInt(SP_TP_GAIN, tpGainIdx).apply()
         }
         val names = arrayOf(Lang.t("慢"), Lang.t("中"), Lang.t("快"))
-        Toast.makeText(
+        NiceToast.makeText(
             this, "触摸板光标速度：${names[tpGainIdx]}（×${TP_GAINS[tpGainIdx]}）", Toast.LENGTH_SHORT
         ).show()
     }

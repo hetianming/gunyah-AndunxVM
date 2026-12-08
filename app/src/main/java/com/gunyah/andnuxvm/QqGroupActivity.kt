@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import com.gunyah.andnuxvm.core.NiceToast
 
 /**
  * 应用内网页视图：直接打开 QQ 群邀请页，绕开系统「选择浏览器」弹框。
@@ -88,7 +89,7 @@ class QqGroupActivity : Activity() {
                             intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                             startActivity(intent)
                         }.onFailure {
-                            Toast.makeText(this@QqGroupActivity, "打开 QQ 失败，请先安装 QQ", Toast.LENGTH_SHORT).show()
+                            NiceToast.makeText(this@QqGroupActivity, "打开 QQ 失败，请先安装 QQ", Toast.LENGTH_SHORT).show()
                         }
                         return true
                     }

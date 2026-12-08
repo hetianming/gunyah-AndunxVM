@@ -29,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.gunyah.andnuxvm.core.NiceToast
 import com.gunyah.andnuxvm.core.GunyahManager
 import com.gunyah.andnuxvm.core.RootShell
 import com.gunyah.andnuxvm.core.VmpkgExtractor
@@ -540,14 +541,14 @@ class MainActivity : BaseActivity() {
                     // v1.9.92：重启前先按本机内存设池（24G→8G/16G→5G）。很多用户看到
                     // 「重启手机」直接点，不知道要先设池，结果重启后还是默认 2G 不够用。
                     val poolMB = GunyahManager.poolTargetPagesByRam() * 2
-                    Toast.makeText(this, "正在设置大页池到 ${poolMB / 1024}G 并重启…", Toast.LENGTH_SHORT).show()
+                    NiceToast.makeText(this, "正在设置大页池到 ${poolMB / 1024}G 并重启…", Toast.LENGTH_SHORT).show()
                     Thread {
                         runCatching { GunyahManager.ensurePoolSizedFor(poolMB) }
                         runOnUiThread { GunyahManager.rebootDevice() }
                     }.start()
                 }
                 hpLoaded -> {
-                    Toast.makeText(this, "大页池已就绪，可直接启动 PE", Toast.LENGTH_SHORT).show()
+                    NiceToast.makeText(this, "大页池已就绪，可直接启动 PE", Toast.LENGTH_SHORT).show()
                 }
                 hpInstalled -> repairHugepage()
                 else -> installHugepage()
@@ -930,7 +931,7 @@ class MainActivity : BaseActivity() {
                 }
                 startActivity(i)
             } catch (_: Exception) {
-                Toast.makeText(this, "请在系统设置中开启本应用的实时通知", Toast.LENGTH_LONG).show()
+                NiceToast.makeText(this, "请在系统设置中开启本应用的实时通知", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1226,7 +1227,7 @@ class MainActivity : BaseActivity() {
                     toolAction.text = "已就绪"
                     toolAction.setTextColor(Glass.indicator())
                     toolAction.isEnabled = false
-                    if (ok) Toast.makeText(this, "工具链下载完成，全部核心已就位", Toast.LENGTH_SHORT).show()
+                    if (ok) NiceToast.makeText(this, "工具链下载完成，全部核心已就位", Toast.LENGTH_SHORT).show()
                     else setLogText("本次在线下载未成功，但本地工具链核心齐全，可正常启动。\n$msg")
                 } else {
                     val short = msg.replace("\n", " ")
@@ -1237,7 +1238,7 @@ class MainActivity : BaseActivity() {
                     toolAction.text = "重新下载"
                     toolAction.setTextColor(Glass.statusWarn())
                     setLogText("工具链：$msg\n核心不齐时启动会被拦截，请联网重下。")
-                    Toast.makeText(this, "工具链不完整，请重新下载后再启动", Toast.LENGTH_LONG).show()
+                    NiceToast.makeText(this, "工具链不完整，请重新下载后再启动", Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
@@ -1248,7 +1249,7 @@ class MainActivity : BaseActivity() {
         if (isFinishing) return
         hpAction.isEnabled = false
         hpAction.text = "设置中…"
-        Toast.makeText(this, "正在设置大页池容量…", Toast.LENGTH_SHORT).show()
+        NiceToast.makeText(this, "正在设置大页池容量…", Toast.LENGTH_SHORT).show()
         Thread {
             val poolFloorMB = GunyahManager.poolTargetPagesByRam() * 2
             val targetMB = maxOf(poolFloorMB, runCatching { configFor(mode).memMB }.getOrDefault(poolFloorMB))
@@ -1257,7 +1258,7 @@ class MainActivity : BaseActivity() {
             runOnUiThread {
                 hpAction.isEnabled = true
                 setLogText("大页池：$msg\n重启后模块会在开机早期预留连续 2MB 页，再进 PE 装系统。")
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                NiceToast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 // 无论是否已经够，都引导重启：设了新目标必须重启才预留到位
                 hpNeedResize = false
                 hpNeedReboot = true
@@ -1321,9 +1322,9 @@ class MainActivity : BaseActivity() {
                     setHpText("✓ 大页模块已装 · 池已设 ${poolMB / 1024}G · 点「重启手机」开机生效")
                     setLogText("✓ 大页模块已安装完成\n大页池已自动设为 ${poolMB / 1024}G（${poolRes.second}）\n" +
                             "点「重启手机」重启，开机早期预留连续 2MB，再进 PE 装系统。")
-                    Toast.makeText(this, "模块已装 + 池已设 ${poolMB / 1024}G，请点「重启手机」", Toast.LENGTH_LONG).show()
+                    NiceToast.makeText(this, "模块已装 + 池已设 ${poolMB / 1024}G，请点「重启手机」", Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(this, msg, if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                    NiceToast.makeText(this, msg, if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                     refreshHpStatus()
                     pickMode(mode) // 恢复日志文案
                 }
@@ -1336,13 +1337,13 @@ class MainActivity : BaseActivity() {
         if (isFinishing) return
         hpAction.isEnabled = false
         hpAction.text = "修复中…"
-        Toast.makeText(this, "正在修复大页模块并加载（约几秒，无需重启）…", Toast.LENGTH_SHORT).show()
+        NiceToast.makeText(this, "正在修复大页模块并加载（约几秒，无需重启）…", Toast.LENGTH_SHORT).show()
         Thread {
             val (ok, msg) = runCatching { GunyahManager.hpModuleRepairNow() }
                 .getOrDefault(false to "修复异常，请查看 boot.log")
             runOnUiThread {
                 hpAction.isEnabled = true
-                Toast.makeText(this, msg, if (ok) Toast.LENGTH_LONG else Toast.LENGTH_LONG).show()
+                NiceToast.makeText(this, msg, if (ok) Toast.LENGTH_LONG else Toast.LENGTH_LONG).show()
                 refreshHpStatus()
                 if (ok) setLogText("✓ 大页池已就绪：$msg\n现在可以直接点「优先 PE 启动」装系统。")
                 pickMode(mode)
@@ -1423,7 +1424,7 @@ class MainActivity : BaseActivity() {
         val cur = sp.getString(K_WIN_BOOT, "pe") ?: "pe"
         val next = if (cur == "pe") "system" else "pe"
         sp.edit().putString(K_WIN_BOOT, next).apply()
-        Toast.makeText(this,
+        NiceToast.makeText(this,
             if (next == "pe") "启动目标：PE（装系统）— 需已导入 PE 镜像" else "启动目标：C 盘（进系统）— 需已装好 Win11",
             Toast.LENGTH_SHORT).show()
         pickMode(MODE_WIN11)
@@ -1469,13 +1470,13 @@ class MainActivity : BaseActivity() {
         fun applyRes(raw: String) {
             val norm = normalizeRes(raw)
             if (norm == null) {
-                Toast.makeText(this@MainActivity, "分辨率格式不对：宽x高（480~3840），如 1920x1200", Toast.LENGTH_SHORT).show()
+                NiceToast.makeText(this@MainActivity, "分辨率格式不对：宽x高（480~3840），如 1920x1200", Toast.LENGTH_SHORT).show()
                 return
             }
             setCustomRes(mode, norm)
             resInput.setText(norm)
             resCur.text = "当前：$norm（自定义）"
-            Toast.makeText(this@MainActivity, "已将${if (mode == MODE_WIN11) "Win11" else "Linux"}分辨率设为 $norm（重启 VM 生效）", Toast.LENGTH_SHORT).show()
+            NiceToast.makeText(this@MainActivity, "已将${if (mode == MODE_WIN11) "Win11" else "Linux"}分辨率设为 $norm（重启 VM 生效）", Toast.LENGTH_SHORT).show()
         }
         // v1.9.41：快捷按钮点一下直接生效，不再只是填入输入框还得再点「应用」
         fun presetResBtn(label: String, value: String) = Button(this).apply {
@@ -1530,7 +1531,7 @@ class MainActivity : BaseActivity() {
                 b.setOnClickListener {
                     setGpuMode(gm)
                     dialog.dismiss()
-                    Toast.makeText(this@MainActivity, "已选择显示模式：${gpuModeLabel()}（重启 VM 生效）", Toast.LENGTH_SHORT).show()
+                    NiceToast.makeText(this@MainActivity, "已选择显示模式：${gpuModeLabel()}（重启 VM 生效）", Toast.LENGTH_SHORT).show()
                     refreshGpuLabButton()
                     pickMode(this@MainActivity.mode)
                 }
@@ -1823,7 +1824,7 @@ class MainActivity : BaseActivity() {
         btnSkip.setOnClickListener {
             AppUpdater.skipThisVersion(this@MainActivity, info.tag)
             dialog.dismiss()
-            Toast.makeText(this, "已跳过 ${info.tag}，下次出现新版本会再提示", Toast.LENGTH_SHORT).show()
+            NiceToast.makeText(this, "已跳过 ${info.tag}，下次出现新版本会再提示", Toast.LENGTH_SHORT).show()
         }
         btnInstall.setOnClickListener {
             dialog.dismiss()
@@ -1914,12 +1915,12 @@ class MainActivity : BaseActivity() {
                     }
                     "cancelled" -> {
                         dialog.dismiss()
-                        Toast.makeText(this@MainActivity, "已取消更新", Toast.LENGTH_SHORT).show()
+                        NiceToast.makeText(this@MainActivity, "已取消更新", Toast.LENGTH_SHORT).show()
                     }
                     "failed" -> {
                         val err = intent.getStringExtra("error") ?: msg
                         dialog.dismiss()
-                        Toast.makeText(this@MainActivity, "更新失败：$err", Toast.LENGTH_LONG).show()
+                        NiceToast.makeText(this@MainActivity, "更新失败：$err", Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -1930,7 +1931,7 @@ class MainActivity : BaseActivity() {
         }
         btnCancel.setOnClickListener {
             UpdateService.cancel(this@MainActivity)
-            Toast.makeText(this, "正在取消更新…", Toast.LENGTH_SHORT).show()
+            NiceToast.makeText(this, "正在取消更新…", Toast.LENGTH_SHORT).show()
         }
         dialog.setOnDismissListener {
             try { unregisterReceiver(receiver) } catch (_: Exception) {}
@@ -1999,7 +2000,7 @@ class MainActivity : BaseActivity() {
                 startActivity(Intent(Intent.ACTION_VIEW,
                     Uri.parse("https://www.microsoft.com/zh-cn/software-download/windows11arm64")))
             } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, "无法打开浏览器，请手动访问 microsoft.com", Toast.LENGTH_SHORT).show()
+                NiceToast.makeText(this@MainActivity, "无法打开浏览器，请手动访问 microsoft.com", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -2337,7 +2338,7 @@ class MainActivity : BaseActivity() {
             // 后台下载：关闭对话框回到首页，下载交给前台服务继续，灵动岛/通知栏显示进度
             dialog.dismiss()
             if (promotedNotificationsEnabled()) {
-                Toast.makeText(this@MainActivity, "已转入后台下载，可在灵动岛或通知栏查看进度", Toast.LENGTH_LONG).show()
+                NiceToast.makeText(this@MainActivity, "已转入后台下载，可在灵动岛或通知栏查看进度", Toast.LENGTH_LONG).show()
             } else {
                 // 未开启灵动岛：提示并引导去设置（普通通知栏仍会显示进度）
                 val box = LinearLayout(this@MainActivity).apply {
@@ -2451,7 +2452,7 @@ class MainActivity : BaseActivity() {
     private fun removeIso() {
         val key = if (mode == MODE_WIN11) K_WIN_ISO else K_LINUX_ISO
         sp.edit().putString(key, "").apply()
-        Toast.makeText(this, "已移除光盘（仅取消挂载，ISO 文件保留）", Toast.LENGTH_SHORT).show()
+        NiceToast.makeText(this, "已移除光盘（仅取消挂载，ISO 文件保留）", Toast.LENGTH_SHORT).show()
         setLogText("已移除${if (mode == MODE_WIN11) " Win11 安装" else ""}光盘 ISO · 下次启动不再挂载光盘")
         pickMode(mode)
     }
@@ -2684,12 +2685,12 @@ class MainActivity : BaseActivity() {
                                 // Linux 目标盘选定后清掉成品镜像，避免两者混淆
                                 sp.edit().putString(K_LINUX_DISK, "").apply()
                             }
-                            Toast.makeText(this@MainActivity,
+                            NiceToast.makeText(this@MainActivity,
                                 "已新建 ${gb}GB qcow2 安装盘：${File(path).name}", Toast.LENGTH_SHORT).show()
                             pickMode(mode)
                         },
                         onFailure = { e ->
-                            Toast.makeText(this@MainActivity,
+                            NiceToast.makeText(this@MainActivity,
                                 "新建失败：${e.message}", Toast.LENGTH_LONG).show()
                         }
                     )
@@ -2706,7 +2707,7 @@ class MainActivity : BaseActivity() {
             val reason = data?.getStringExtra("boot_fail")
             if (!reason.isNullOrBlank()) {
                 setLogText("启动失败：$reason")
-                Toast.makeText(this, "启动失败：${reason.take(80)}", Toast.LENGTH_LONG).show()
+                NiceToast.makeText(this, "启动失败：${reason.take(80)}", Toast.LENGTH_LONG).show()
             }
             return
         }
@@ -2719,7 +2720,7 @@ class MainActivity : BaseActivity() {
         }
         if (req == REQ_ISO) {
             sp.edit().putString(if (mode == MODE_WIN11) K_WIN_ISO else K_LINUX_ISO, src).apply()
-            Toast.makeText(this,
+            NiceToast.makeText(this,
                 "已选择${if (mode == MODE_WIN11) " Win11 安装" else ""}光盘 ISO：$name",
                 Toast.LENGTH_SHORT).show()
             pickMode(mode)
@@ -2735,7 +2736,7 @@ class MainActivity : BaseActivity() {
                 com.gunyah.andnuxvm.core.VmpkgExtractor.fixOwnership(src)
                 sp.edit().putString(K_WIN_TARGET, src)
                     .putString(K_WIN_BOOT, "system").apply()
-                Toast.makeText(this, "已把 $name 设为 C 盘，并切到「优先 C 盘启动」", Toast.LENGTH_SHORT).show()
+                NiceToast.makeText(this, "已把 $name 设为 C 盘，并切到「优先 C 盘启动」", Toast.LENGTH_SHORT).show()
                 pickMode(mode)
             }
             return
@@ -2750,7 +2751,7 @@ class MainActivity : BaseActivity() {
         if (mode == MODE_LINUX) {
             sp.edit().putString(K_LINUX_ISO, "").putString(K_LINUX_TARGET, "").apply()
         }
-        Toast.makeText(this, "已为 ${if (mode == MODE_WIN11) "Win11" else "Linux"} 选择 $name", Toast.LENGTH_SHORT).show()
+        NiceToast.makeText(this, "已为 ${if (mode == MODE_WIN11) "Win11" else "Linux"} 选择 $name", Toast.LENGTH_SHORT).show()
         pickMode(mode)
     }
 
@@ -2813,12 +2814,12 @@ class MainActivity : BaseActivity() {
                 runCatching { if (dialog.isShowing) dialog.dismiss() }
                 if (!result.ok) {
                     setLogText("vmpkg 打包失败：${result.message}")
-                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    NiceToast.makeText(this, result.message, Toast.LENGTH_LONG).show()
                     return@post
                 }
                 val mb = result.size / 1024 / 1024
                 setLogText("vmpkg 打包完成：$outPath（${mb}MB）· 可在文件管理器分享给他人")
-                Toast.makeText(this, "打包完成：${File(result.outPath).name}（${mb}MB）\n$outPath", Toast.LENGTH_LONG).show()
+                NiceToast.makeText(this, "打包完成：${File(result.outPath).name}（${mb}MB）\n$outPath", Toast.LENGTH_LONG).show()
             }
         }.start()
     }
@@ -2877,13 +2878,13 @@ class MainActivity : BaseActivity() {
                 runCatching { if (dialog.isShowing) dialog.dismiss() }
                 if (!result.ok) {
                     setLogText("vmpkg 解包失败：${result.message}")
-                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    NiceToast.makeText(this, result.message, Toast.LENGTH_LONG).show()
                     return@post
                 }
                 if (result.mainDisk.isBlank() || !com.gunyah.andnuxvm.core.RootShell.pathExists(
                         result.mainDisk.replace("/sdcard/", "/data/media/0/"))) {
                     setLogText("vmpkg 解包完成但未找到可用镜像：${result.message}")
-                    Toast.makeText(this, "vmpkg 里没有可用的磁盘镜像", Toast.LENGTH_LONG).show()
+                    NiceToast.makeText(this, "vmpkg 里没有可用的磁盘镜像", Toast.LENGTH_LONG).show()
                     return@post
                 }
                 // 引用主盘作 C 盘并切「优先 C 盘启动」
@@ -2892,7 +2893,7 @@ class MainActivity : BaseActivity() {
                 // 删除原 vmpkg（含分卷子卷）——仅在成功引用解出镜像后
                 deleteVmpkgPackage(src)
                 setLogText("vmpkg 解包完成：${result.message} · 已设为 C 盘（优先 C 盘启动）")
-                Toast.makeText(this, "已解包并设为 C 盘：${File(result.mainDisk).name}", Toast.LENGTH_LONG).show()
+                NiceToast.makeText(this, "已解包并设为 C 盘：${File(result.mainDisk).name}", Toast.LENGTH_LONG).show()
                 pickMode(mode)
             }
         }.start()
@@ -3078,7 +3079,7 @@ class MainActivity : BaseActivity() {
     private fun stopVm() {
         Thread {
             val (ok, msg) = GunyahManager.stop(this)
-            runOnUiThread { Toast.makeText(this, if (ok) "已停止" else "停止: $msg", Toast.LENGTH_SHORT).show() }
+            runOnUiThread { NiceToast.makeText(this, if (ok) "已停止" else "停止: $msg", Toast.LENGTH_SHORT).show() }
         }.start()
     }
 

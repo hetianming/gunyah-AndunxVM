@@ -35,6 +35,12 @@
 -keep class org.tukaani.xz.** { *; }
 -dontwarn org.tukaani.xz.**
 
+# v3.0.27：JSch 通过 Class.forName 反射加载加密实现（Random/Cipher/MAC/Signature/
+# KeyExchange/Compression），R8 会把未直接引用的 jce/jgss 类裁掉，导致连接时报
+# java.lang.ClassNotFoundException: com.jcraft.jsch.jce.Random。整体保留。
+-keep class com.jcraft.jsch.** { *; }
+-dontwarn com.jcraft.jsch.**
+
 # v2.0 内置原生显示：AIDL Stub 由 binder 反射加载，root 服务由 libsu 按类名启动
 -keep class com.mcai.ubuntudsu.core.INativeDisplayService$Stub { *; }
 -keep class com.mcai.ubuntudsu.core.INativeDisplayService$Stub$Proxy { *; }

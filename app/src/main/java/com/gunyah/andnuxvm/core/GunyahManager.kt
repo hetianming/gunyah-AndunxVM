@@ -7,6 +7,7 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
@@ -74,6 +75,16 @@ object GunyahManager {
     const val MEMLOCK_BIN = "memlock-runner"
     private const val MEMLOCK_ASSET = "memlock-runner"
 
+    /**
+     * v3.1.07：内置出厂干净的 UEFI 变量存储（assets/factory-vars.fd，768KB）。
+     * Windows 首次启动会往 vars.fd 写入 Boot Manager 启动项并持久保存，固件开机
+     * 直奔它、完全无视 bootindex——这就是「PE 装完系统后选 PE 却自动进系统盘」的根因。
+     * 旧逻辑靠 `find *.zip | head -1` 解压 + 复制可能被写脏的 VARSFD 兜底，不可靠；
+     * 现在直接把这份绝对干净的出厂 vars 投放到 work/vars-clean.fd，每次启动覆盖。
+     */
+    private const val FACTORY_VARS_ASSET = "factory-vars.fd"
+    const val CLEAN_VARS_FILE = "vars-clean.fd"
+
     /** 内置的 MMIO 版 crosvm（自编：gunyah + virtio-mmio，见 assets/）。 */
     const val CROSVM_BIN = "crosvm-mmio"
     private const val CROSVM_ASSET = "crosvm-mmio"
@@ -121,6 +132,13 @@ object GunyahManager {
     data class Config(
         var memMB: Int = 6144,
         var cpus: Int = 4,
+        /**
+         * v3.0.94：虚拟机自定义配置总开关。
+         * 关闭（默认）时由系统按镜像/兼容模式自动分配 CPU、内存等参数，行为与旧版一致；
+         * 开启后使用用户在「设置 → 虚拟机自定义配置」里手填的参数（CPU 1-8 核、
+         * 内存、网络/声音/触摸/自动显示等），且 openKylin 兼容模式不再强制覆盖 CPU/内存。
+         */
+        var customConfig: Boolean = false,
         var name: String = "unixnu",
         var gpu: Boolean = true,
         var gpuArg: String = "2d,vulkan=false,displays=[[mode=windowed[720,1584],refresh-rate=120,dpi=[160,160]]]",
@@ -177,6 +195,12 @@ object GunyahManager {
         var systemDiskRo: Boolean = true,
         /** 数据盘（数据存储，读写挂载） */
         var dataDisk: String = "",
+        /**
+         * v3.0.90：数据盘位的 ISO 强制按裸盘(virtio-blk)挂载，不走 scsi-block 光驱语义。
+         * PE 装系统时 ISO 只作安装源、绝不能抢引导：scsi-block 光驱没有 bootindex，
+         * EDK2 会默认优先引导光驱。走裸盘后可带 bootindex=8，明确排在启动盘(bootindex=1)之后。
+         */
+        var dataIsoAsDisk: Boolean = false,
         /** 新增硬盘（附加镜像，动态增删） */
         var extraDisks: MutableList<ExtraDisk> = mutableListOf(),
         // ---- 运行内存适配（gh_hugepage_reserve 内核模块）----
@@ -388,6 +412,7 @@ object GunyahManager {
             return false to msg
         }
         File(privDir, MARKER).writeText(TOOL_ZIP_URL)
+        File(privDir, "crosvm_binder_weak.mark").delete()   // v3.0.97：新工具包需重新 patch
         val bin = check.binDir ?: "unixnu-bin"
 
         // v1.9.69：工具链就绪后顺带拉取 qemu-img 在线包（与 crosvm 同一个 release，
@@ -707,6 +732,7 @@ object GunyahManager {
                 return false to "导入的包不完整，缺少：${check.missing.joinToString("、")}\n请换完整的 unixnu-bin.zip"
             }
             File(privDir, MARKER).writeText("import:$srcPath")
+            File(privDir, "crosvm_binder_weak.mark").delete()   // v3.0.97：新工具包需重新 patch
             true to "导入完成，全部核心已就位\n${check.binDir}"
         } catch (e: Exception) {
             Log.e(TAG, "导入失败", e)
@@ -794,6 +820,100 @@ object GunyahManager {
         return found
     }
 
+    /**
+     * v3.0.97：把 crosvm 里「仅用于调试」的 binder 符号从强引用降为弱引用。
+     *
+     * 背景：UBC 工具链的 crosvm 是在 Android 16 (API 36) NDK 上链接的，含一个
+     *   AIBinder_Class_setTransactionCodeToFunctionNameMap@LIBBINDER_NDK36 强符号。
+     * 老系统（Android 13/14/15）的 libbinder_ndk.so 没有该符号 → 动态链接器
+     *   CANNOT LINK EXECUTABLE ... cannot locate symbol → 5 组启动全挂、黑屏。
+     * 该符号只把 binder transaction code 映射成函数名（抓日志用），VM 根本不依赖，
+     * 弱引用后：新系统照常绑定，老系统缺符号则跳过，不影响任何功能。
+     *
+     * 直接改 .dynsym 里该符号 st_info 的 binding：GLOBAL(1) -> WEAK(2)，只动 1 字节。
+     * 幂等：改完写标记文件；重下/导入工具包会删标记，下次自动重改。
+     * 任何异常都吞掉并返回 false，绝不让 patch 阻断启动。
+     */
+    private fun weakenCrosvmBinderSymbol(ctx: Context) {
+        val mark = File(privDir, "crosvm_binder_weak.mark")
+        val binDir = runCatching { detectBinDir(ctx) }.getOrNull() ?: return
+        val crosvm = File(binDir, "crosvm")
+        if (!crosvm.exists() || !crosvm.canRead()) return
+        if (mark.exists()) {
+            // 工具包若被重下，crosvm 会换新文件；用「标记里的长度」判断是否还是同一份
+            val recLen = mark.readText().trim().toLongOrNull() ?: -1L
+            if (recLen == crosvm.length()) return
+        }
+        runCatching {
+            val target = "AIBinder_Class_setTransactionCodeToFunctionNameMap"
+            val bytes = crosvm.readBytes()
+            if (bytes.size < 64 || bytes[0] != 0x7f.toByte() || bytes[1] != 'E'.code.toByte()) return@runCatching
+            if (bytes[4] != 2.toByte()) return@runCatching // 仅 ELF64
+            fun u16(off: Int) = (bytes[off].toInt() and 0xff) or ((bytes[off + 1].toInt() and 0xff) shl 8)
+            fun u32(off: Int) = (bytes[off].toInt() and 0xff) or ((bytes[off + 1].toInt() and 0xff) shl 8) or
+                ((bytes[off + 2].toInt() and 0xff) shl 16) or ((bytes[off + 3].toInt() and 0xff) shl 24)
+            fun u64(off: Int): Long {
+                var v = 0L
+                for (i in 0 until 8) v = v or ((bytes[off + i].toLong() and 0xffL) shl (8 * i))
+                return v
+            }
+            val eShentSize = u16(0x3a)
+            val eShNum = u16(0x3c)
+            val eShStrndx = u16(0x3e)
+            if (eShentSize < 64 || eShNum == 0 || eShStrndx >= eShNum) return@runCatching
+            fun shOff(i: Int) = u64(0x28).toInt() + i * eShentSize
+            fun shType(i: Int) = u32(shOff(i) + 4)
+            fun shOffset(i: Int) = u64(shOff(i) + 24).toInt()
+            fun shSize(i: Int) = u64(shOff(i) + 32).toInt()
+            fun shLink(i: Int) = u32(shOff(i) + 40)
+            fun shEntSize(i: Int) = u64(shOff(i) + 56).toInt()
+            var patched = false
+            for (i in 0 until eShNum) {
+                if (shType(i) != 11) continue // SHT_DYNSYM
+                val strSec = shLink(i)
+                if (strSec >= eShNum) continue
+                val strOff = shOffset(strSec)
+                val strEnd = strOff + shSize(strSec)
+                if (strEnd > bytes.size) continue
+                val ent = if (shEntSize(i) > 0) shEntSize(i) else 24
+                val base = shOffset(i)
+                val count = shSize(i) / ent
+                for (j in 0 until count) {
+                    val so = base + j * ent
+                    if (so + 8 > bytes.size) continue
+                    val nameOff = u32(so)
+                    if (strOff + nameOff >= strEnd) continue
+                    var e = strOff + nameOff
+                    while (e < strEnd && bytes[e] != 0.toByte()) e++
+                    val nm = String(bytes, strOff + nameOff, e - (strOff + nameOff))
+                    if (nm == target) {
+                        val info = bytes[so + 4].toInt() and 0xff
+                        val bind = info shr 4
+                        if (bind == 1) { // STB_GLOBAL -> STB_WEAK
+                            bytes[so + 4] = ((info and 0x0f) or (2 shl 4)).toByte()
+                            patched = true
+                        }
+                    }
+                }
+            }
+            if (patched) {
+                // 原子替换，避免旧进程占用时 ETXTBSY
+                val tmp = File(crosvm.parentFile, "crosvm.wtmp")
+                tmp.writeBytes(bytes)
+                tmp.setExecutable(true, false)
+                if (!tmp.renameTo(crosvm)) {
+                    crosvm.delete()
+                    tmp.renameTo(crosvm)
+                }
+                mark.writeText(crosvm.length().toString())
+                Log.i(TAG, "weakenCrosvmBinderSymbol: patched $target -> WEAK")
+            } else {
+                mark.writeText(crosvm.length().toString())
+                Log.i(TAG, "weakenCrosvmBinderSymbol: symbol already WEAK or absent, skip")
+            }
+        }.onFailure { Log.w(TAG, "weakenCrosvmBinderSymbol failed: ${it.message}") }
+    }
+
     /** 工具链完整性校验结果。ok=false 时 missing 列出缺失/损坏的核心，供 UI 引导重下。 */
     data class ToolchainCheck(val ok: Boolean, val missing: List<String>, val binDir: String?)
 
@@ -874,6 +994,36 @@ object GunyahManager {
         }.getOrDefault(false)
         if (!fresh) {
             Log.w(TAG, "assets/$MEMLOCK_ASSET 缺失或投放失败，将回退到 mksh ulimit（可能仍 ENOMEM）")
+            return null
+        }
+        return out
+    }
+
+    /**
+     * v3.1.07：投放出厂干净的 UEFI vars 到 work/vars-clean.fd，每次覆盖。
+     * 三个启动模式（PE/ISO/系统盘直启）都用这份干净 NVRAM，固件按 bootindex
+     * 重新枚举设备，杜绝已存 Windows Boot Manager 抢引导。
+     * 失败返回 null，启动脚本会回退到旧的 find-zip 兜底逻辑（不至于起不来）。
+     */
+    fun ensureCleanVars(ctx: Context): File? {
+        ensureDirs(ctx)
+        val workDir = File(privDir, "work")
+        if (!workDir.exists()) workDir.mkdirs()
+        val out = File(workDir, CLEAN_VARS_FILE)
+        val fresh = runCatching {
+            val tmp = File(workDir, CLEAN_VARS_FILE + ".new")
+            ctx.assets.open(FACTORY_VARS_ASSET).use { ins ->
+                FileOutputStream(tmp).use { fos -> ins.copyTo(fos, 64 * 1024) }
+            }
+            if (tmp.length() < 100L * 1024L) throw IllegalStateException("vars asset too small")
+            if (!tmp.renameTo(out)) {
+                out.delete()
+                if (!tmp.renameTo(out)) throw IllegalStateException("rename failed")
+            }
+            true
+        }.getOrDefault(false)
+        if (!fresh) {
+            Log.w(TAG, "assets/$FACTORY_VARS_ASSET 投放失败，NVRAM 将回退旧逻辑")
             return null
         }
         return out
@@ -1169,6 +1319,7 @@ object GunyahManager {
             val j = JSONObject(f.readText())
             cfg.memMB = j.optInt("memMB", cfg.memMB)
             cfg.cpus = j.optInt("cpus", cfg.cpus)
+            cfg.customConfig = j.optBoolean("customConfig", cfg.customConfig)
             cfg.name = j.optString("name", cfg.name)
             cfg.gpu = j.optBoolean("gpu", cfg.gpu)
             cfg.gpuArg = j.optString("gpuArg", cfg.gpuArg)
@@ -1191,6 +1342,7 @@ object GunyahManager {
             cfg.systemDisk = j.optString("systemDisk", cfg.systemDisk)
             cfg.systemDiskRo = j.optBoolean("systemDiskRo", cfg.systemDiskRo)
             cfg.dataDisk = j.optString("dataDisk", cfg.dataDisk)
+            cfg.dataIsoAsDisk = j.optBoolean("dataIsoAsDisk", cfg.dataIsoAsDisk)
             cfg.hugepageAuto = j.optBoolean("hugepageAuto", cfg.hugepageAuto)
             cfg.memAutoFit = j.optBoolean("memAutoFit", cfg.memAutoFit)
             cfg.mthpMode = j.optString("mthpMode", cfg.mthpMode)
@@ -1264,11 +1416,47 @@ object GunyahManager {
         saveConfig(ctx, c)
     }
 
+    /** v3.0.97：只切换自定义配置总开关，不动其余参数（设置页入口开关用）。 */
+    fun setCustomEnabled(ctx: Context, enabled: Boolean) {
+        val c = loadConfig(ctx)
+        c.customConfig = enabled
+        saveConfig(ctx, c)
+    }
+
+    /**
+     * v3.0.94：只回写「虚拟机自定义配置」面板管理的字段。
+     * 与 setMmio 同样从磁盘实时 load 再存，避免主界面持有的旧 Config 快照
+     * 把用户在镜像映射里刚选好的盘位覆盖掉。
+     */
+    fun saveCustomConfig(
+        ctx: Context,
+        enabled: Boolean,
+        cpus: Int,
+        memMB: Int,
+        network: Boolean,
+        audio: Boolean,
+        autoDisplay: Boolean,
+        touchPassthrough: Boolean,
+        bootOrder: String,
+    ) {
+        val c = loadConfig(ctx)
+        c.customConfig = enabled
+        c.cpus = cpus.coerceIn(1, 8)
+        c.memMB = memMB.coerceIn(2048, 8192)
+        c.network = network
+        c.audio = audio
+        c.autoDisplay = autoDisplay
+        c.touchPassthrough = touchPassthrough
+        c.bootOrder = bootOrder
+        saveConfig(ctx, c)
+    }
+
     fun saveConfig(ctx: Context, cfg: Config) {
         ensureDirs(ctx)
         val j = JSONObject().apply {
             put("memMB", cfg.memMB)
             put("cpus", cfg.cpus)
+            put("customConfig", cfg.customConfig)
             put("name", cfg.name)
             put("gpu", cfg.gpu)
             put("gpuArg", cfg.gpuArg)
@@ -1290,6 +1478,7 @@ object GunyahManager {
             put("systemDisk", cfg.systemDisk)
             put("systemDiskRo", cfg.systemDiskRo)
             put("dataDisk", cfg.dataDisk)
+            put("dataIsoAsDisk", cfg.dataIsoAsDisk)
             put("hugepageAuto", cfg.hugepageAuto)
             put("memAutoFit", cfg.memAutoFit)
             put("mthpMode", cfg.mthpMode)
@@ -2167,23 +2356,24 @@ PFLASH_FD="@DVARSFD"
 # 选了「优先光盘 / 优先硬盘」时，从工具链 zip 里重新抽一份出厂 vars 到 work/ 下
 # （不动你自己的 vars.fd），固件就会当成新机器，按 bootindex 重新枚举设备。
     if [ "@DBOOTORDER" != "auto" ]; then
-    mkdir -p "@DWORK" 2>/dev/null
-    _vz=$(find "@DPRIV" -maxdepth 1 -name '*.zip' 2>/dev/null | head -1)
-    _cf="@DWORK/vars-clean.fd"
-    rm -f "@D_cf" 2>/dev/null
-    if [ -n "@D_vz" ] && command -v unzip >/dev/null 2>&1; then
-        rm -rf "@DWORK/vz" 2>/dev/null
-        unzip -o -j "@D_vz" '*/edk2-gunyah.vars.fd' -d "@DWORK/vz" >/dev/null 2>&1 \
-            && mv -f "@DWORK/vz/edk2-gunyah.vars.fd" "@D_cf" 2>/dev/null
-        rm -rf "@DWORK/vz" 2>/dev/null
-    fi
-    # 兜底：工具链自带的出厂 vars.fd（DVM 目录里的那份，前提是它还没被 Windows 写过启动项）
-    if [ ! -f "@D_cf" ] && [ -f "@DVARSFD" ]; then
-        cp -f "@DVARSFD" "@D_cf" 2>/dev/null
+    # v3.1.07：优先用 APP 从内置 assets 投放的出厂干净 vars（PRIV/work/vars-clean.fd）。
+    # 这才是可靠的干净源——旧逻辑 find *.zip | head -1 会找错 zip、兜底复制的 VARSFD
+    # 可能已被 Windows 写脏，导致启动项清不掉、PE 模式被系统盘抢引导。
+    _cf="@DPRIV/work/${CLEAN_VARS_FILE}"
+    if [ ! -f "@D_cf" ]; then
+        # 兜底（极少触发）：只在 APP 投放失败时才从工具包 zip 精确解压出厂 vars。
+        mkdir -p "@DPRIV/work" 2>/dev/null
+        _vz=$(find "@DPRIV" -maxdepth 1 -name '*.zip' 2>/dev/null | head -1)
+        if [ -n "@D_vz" ] && command -v unzip >/dev/null 2>&1; then
+            rm -rf "@DPRIV/work/vz" 2>/dev/null
+            unzip -o -j "@D_vz" '*/edk2-gunyah.vars.fd' -d "@DPRIV/work/vz" >/dev/null 2>&1 \
+                && mv -f "@DPRIV/work/vz/edk2-gunyah.vars.fd" "@D_cf" 2>/dev/null
+            rm -rf "@DPRIV/work/vz" 2>/dev/null
+        fi
     fi
     if [ -f "@D_cf" ]; then
         PFLASH_FD="@D_cf"
-        echo "[*] 启动顺序=@DBOOTORDER: 已用出厂 NVRAM，固件会重新枚举设备（光盘排在最前）"
+        echo "[*] 启动顺序=@DBOOTORDER: 已用出厂干净 NVRAM，固件按 bootindex 重新枚举（无残留 Windows 启动项抢引导）"
     else
         echo "[!] 启动顺序=@DBOOTORDER: 没能准备干净的 NVRAM，沿用现有 vars.fd"
         echo "    若 UEFI 里已经存过 Windows 启动项，它会盖过 bootindex —— 开机时连点 ESC/F2 进 Boot Manager 手动选 DVD"
@@ -2200,7 +2390,7 @@ SYSTEM_DISK=@D(real_path "${sh(cfg.systemDisk)}")
 DATA_DISK=@D(real_path "${sh(cfg.dataDisk)}")
 # 系统盘/数据盘位放 ISO 的识别：ISO 一旦被当硬盘可写挂上，guest 随便写一下就废了
 SYSTEM_IS_ISO=${if (cfg.systemDisk.isNotBlank() && isIsoImage(cfg.systemDisk)) 1 else 0}
-DATA_IS_ISO=${if (cfg.dataDisk.isNotBlank() && isIsoImage(cfg.dataDisk)) 1 else 0}
+DATA_IS_ISO=${if (cfg.dataDisk.isNotBlank() && isIsoImage(cfg.dataDisk) && !cfg.dataIsoAsDisk) 1 else 0}
 
 # ---- 宿主机目录共享（--shared-dir，v2.0.44）----
 SHARE_ENABLE=${if (cfg.shareEnabled) 1 else 0}
@@ -2953,7 +3143,7 @@ build_cmd() {
                 echo "[*] 数据盘(ISO): @D(basename "@DDATA_DISK") [SCSI CD-ROM · 真正的光驱, 安装程序可浏览]" >&2
             else
                 C="@DC @DBLK path=@DDATA_DISK@DDATA_BI"
-                echo "[*] 数据盘: @D(basename "@DDATA_DISK")" >&2
+                echo "[*] 数据盘: @D(basename "@DDATA_DISK")${if (cfg.dataIsoAsDisk) " [ISO 裸盘 · 不参与光驱引导, bootindex=8]" else ""}" >&2
             fi
             mark_mounted "@DDATA_DISK"
         fi
@@ -4907,7 +5097,420 @@ done
     }
 
     /** 启动：生成脚本并以 root 执行。返回 (started, log)。 */
+    /**
+     * v3.0.40: 给 openKylin ISO 的 /boot/grub/grub.cfg 原地打补丁，给每条
+     * vmlinuz 内核命令行追加 initcall_blacklist=i8042_init。
+     *
+     * 根因（boot.log 内核栈实锤）：openKylin 3.0 SP1 内核 7.0.0-4-generic 把
+     * x86 专属的 i8042(PS/2 键盘) 驱动编进了 ARM64 内核，开机 i8042_init →
+     * i8042_flush → logic_inb 读 x86 端口 0x64 的未映射地址 → SIGSEGV → PID1 死 →
+     * Attempted to kill init! exitcode=0xb。APP 侧改网络/内存/保护模式都绕不过，
+     * 只能改内核命令行用 initcall_blacklist 跳过该初始化函数。
+     *
+     * ISO9660 里 grub.cfg 是一个独立文件（此镜像 LBA 16135 / 783B，独占 1 个
+     * 2048B 扇区，尾部有空闲），改成追加参数后的内容写回同一扇区即可，不动 ISO
+     * 其它任何数据，不重新封装。全程幂等：已含参数则直接返回成功。
+     *
+     * @return Pair(是否成功, 说明)
+     */
+    fun patchOpenKylinIso(ctx: Context, isoPath: String): Pair<Boolean, String> {
+        if (isoPath.isBlank()) return false to "ISO 路径为空"
+        // APP 进程无权直接访问 /data/media/0 真实路径，存在性/读写全部走 root shell。
+        var target = when {
+            isoPath.startsWith("/sdcard/") -> "/data/media/0/" + isoPath.removePrefix("/sdcard/")
+            isoPath.startsWith("/storage/emulated/0/") -> "/data/media/0/" + isoPath.removePrefix("/storage/emulated/0/")
+            else -> isoPath
+        }
+        fun esc(p: String) = p.replace("'", "'\\''")
+        fun existsRoot(p: String) =
+            RootShell.exec("test -f '${esc(p)}' && echo __Y__", timeoutMs = 10000).stdout.contains("__Y__")
+        if (!existsRoot(target)) {
+            target = isoPath // 多用户/非标准映射兜底：直接用传入路径
+            if (!existsRoot(target)) return false to "ISO 不存在: $isoPath (root 也访问不到)"
+        }
+        val escaped = esc(target)
+        val tag = " initcall_blacklist=i8042_init"
+
+        // root dd 读扇区到私有临时文件（APP 无法直接 RandomAccessFile 访问 root 路径）
+        fun suRead(lba: Int, sectors: Int): ByteArray? {
+            val tmp = File(privateDir(ctx), "_iso_read.tmp")
+            val rr = RootShell.exec(
+                "dd if='$escaped' of='${tmp.absolutePath}' bs=2048 skip=$lba count=$sectors 2>/dev/null",
+                timeoutMs = 20000)
+            if (rr.code != 0 || !tmp.exists() || tmp.length() <= 0L) { tmp.delete(); return null }
+            return try { tmp.readBytes() } finally { tmp.delete() }
+        }
+        fun u32(b: ByteArray, o: Int) =
+            (b[o].toLong() and 0xff) or ((b[o+1].toLong() and 0xff) shl 8) or
+            ((b[o+2].toLong() and 0xff) shl 16) or ((b[o+3].toLong() and 0xff) shl 24)
+
+        try {
+            run {
+                // 1) PVD @ sector 16 → 根目录 extent/size
+                val pvd = suRead(16, 1) ?: return false to "读取 ISO 卷描述符失败(sector 16)"
+                if (pvd.size < 2048 || pvd[0] != 1.toByte() || String(pvd, 1, 5) != "CD001") {
+                    return false to "不是标准 ISO9660 镜像"
+                }
+                val rootExt = u32(pvd, 156 + 2).toInt()
+                val rootSize = u32(pvd, 156 + 10).toInt()
+
+                // 2) 逐级解析目录：BOOT → GRUB → GRUB.CFG
+                fun readDir(ext: Int, size: Int): List<Triple<String, Int, Int>> {
+                    val sectors = ((size + 2047) / 2048).coerceAtLeast(1).coerceAtMost(64)
+                    val buf = suRead(ext, sectors) ?: return emptyList()
+                    val out = mutableListOf<Triple<String, Int, Int>>()
+                    var i = 0
+                    while (i + 34 <= buf.size) {
+                        val len = buf[i].toInt() and 0xff
+                        if (len == 0) { i = ((i / 2048) + 1) * 2048; continue }
+                        if (i + len > buf.size) break
+                        val e = u32(buf, i + 2).toInt()
+                        val sz = u32(buf, i + 10).toInt()
+                        val isDir = (buf[i + 25].toInt() and 0x02) != 0
+                        val nlen = buf[i + 32].toInt() and 0xff
+                        var name = String(buf, i + 33, nlen, Charsets.US_ASCII)
+                        // 忽略 "." / ".."；去掉 ;1 版本后缀；ISO 目录名大写
+                        name = name.substringBefore(';').trim()
+                        if (name == "\u0000" || name == "\u0001" || name.isEmpty()) { i += len; continue }
+                        if (isDir && name != "BOOT" && name != "GRUB") { i += len; continue }
+                        out.add(Triple(name.uppercase(), e, sz))
+                        i += len
+                    }
+                    return out
+                }
+                val root = readDir(rootExt, rootSize)
+                val boot = root.firstOrNull { it.first == "BOOT" }
+                    ?: return false to "ISO 内未找到 /BOOT 目录"
+                val bootDir = readDir(boot.second, boot.third)
+                val grub = bootDir.firstOrNull { it.first == "GRUB" }
+                    ?: return false to "ISO 内未找到 /BOOT/GRUB 目录"
+                val grubDir = readDir(grub.second, grub.third)
+                val cfg = grubDir.firstOrNull { it.first.startsWith("GRUB.CFG") }
+                    ?: return false to "ISO 内未找到 grub.cfg"
+
+                // 3) 读 grub.cfg 扇区内容
+                val sector = suRead(cfg.second, 1) ?: return false to "读取 grub.cfg 失败"
+                val cfgBytes = sector.copyOfRange(0, cfg.third.coerceAtMost(sector.size))
+                val cfgText = String(cfgBytes, Charsets.US_ASCII)
+                if (!cfgText.contains("vmlinuz", ignoreCase = true)) {
+                    return false to "grub.cfg 内容异常（无 vmlinuz 行）"
+                }
+                if (cfgText.contains("initcall_blacklist=i8042_init")) {
+                    return true to "已打过补丁，无需重复"
+                }
+
+                // 4) 给每条 linux ... vmlinuz 行追加参数
+                val patched = StringBuilder()
+                var count = 0
+                for (line in cfgText.split('\n')) {
+                    val t = line.trimStart()
+                    // 注意：此 ISO 的 grub.cfg 用 TAB 分隔（linux\t\t/casper/vmlinuz），
+                    // 不能写死 'linux ' 空格。识别 linux/linuxefi 后跟空白、且是 vmlinuz 启动行。
+                    val isKernelLine = (t.startsWith("linux") &&
+                        t.length > 5 && (t[5] == ' ' || t[5] == '\t') &&
+                        !t.startsWith("linux16") && t.contains("vmlinuz"))
+                    if (isKernelLine && !t.contains("initcall_blacklist")) {
+                        patched.append(line).append(tag).append('\n'); count++
+                    } else {
+                        patched.append(line).append('\n')
+                    }
+                }
+                val newBytes = patched.toString().toByteArray(Charsets.US_ASCII)
+                if (count == 0) return false to "未找到可打补丁的 linux 行"
+                if (newBytes.size > 2048) return false to "补丁后超出扇区容量(${newBytes.size}>2048)"
+
+                // 5) 写回：先落临时文件（补齐到 2048），再 su dd 覆盖 ISO 对应扇区
+                val tmp = File(privateDir(ctx), "grub_cfg_patched.tmp")
+                val full = ByteArray(2048)
+                System.arraycopy(newBytes, 0, full, 0, newBytes.size)
+                FileOutputStream(tmp).use { it.write(full) }
+                val tmpEsc = tmp.absolutePath.replace("'", "'\\''")
+                val cmd = "dd if='$tmpEsc' of='$escaped' bs=2048 seek=${cfg.second} count=1 conv=notrunc 2>&1"
+                val r = RootShell.exec(cmd, timeoutMs = 15000)
+                tmp.delete()
+                if (r.code != 0) return false to "写回 ISO 失败(code=${r.code}): ${(r.stderr + r.stdout).take(120)}"
+
+                // 6) 校验：重新读该扇区确认参数已写入
+                val verify = suRead(cfg.second, 1) ?: return false to "写回后校验读取失败"
+                if (!String(verify, Charsets.US_ASCII).contains("initcall_blacklist=i8042_init")) {
+                    return false to "写回后校验失败，参数未生效"
+                }
+                return true to "已给 $count 条启动项注入 initcall_blacklist=i8042_init"
+            }
+        } catch (e: Throwable) {
+            return false to "打补丁异常: ${e.message}"
+        }
+    }
+
+    /**
+     * v3.0.45: 从盘启动时，安装器已把系统盘 /boot/grub/grub.cfg 重新生成，
+     * 那份没有 ISO 补丁的 initcall_blacklist=i8042_init，导致从盘启动又崩 i8042。
+     *
+     * 这里直接在 qcow2 内部定位 grub 内核启动行并注入参数，不转换整个 29.6G 盘：
+     *  1) `qemu-img map --output=json <disk>` 拿到所有已分配簇的 guest→host 偏移；
+     *  2) root dd 按 host 偏移读出每个簇，搜索含 `vmlinuz` 的 linux 启动行；
+     *  3) 在行尾追加 initcall_blacklist=i8042_init，root dd 按 host 偏移写回；
+     *  4) 幂等：已含参数则跳过。只改已分配簇的字节，不动分区表/文件系统元数据。
+     *
+     * EFI 分区和 /boot 分区的 grub.cfg 都在磁盘前部，map 出的簇数量有限，
+     * 且只读取含 data 的簇，代价可控。
+     *
+     * @return Pair(是否成功, 说明)
+     */
+    fun patchOpenKylinSystemDisk(ctx: Context, diskPath: String): Pair<Boolean, String> {
+        if (diskPath.isBlank()) return false to "系统盘路径为空"
+        fun esc(p: String) = p.replace("'", "'\\''")
+        var target = when {
+            diskPath.startsWith("/sdcard/") -> "/data/media/0/" + diskPath.removePrefix("/sdcard/")
+            diskPath.startsWith("/storage/emulated/0/") -> "/data/media/0/" + diskPath.removePrefix("/storage/emulated/0/")
+            else -> diskPath
+        }
+        if (!RootShell.exec("test -f '${esc(target)}' && echo __Y__", timeoutMs = 10000).stdout.contains("__Y__")) {
+            target = diskPath
+            if (!RootShell.exec("test -f '${esc(target)}' && echo __Y__", timeoutMs = 10000).stdout.contains("__Y__"))
+                return false to "系统盘不存在: $diskPath"
+        }
+        val qi = ensureQemuImg(ctx) ?: return false to "磁盘工具 qemu-img 未就绪"
+        val bin = qi.first.absolutePath
+        val libDir = qi.second.absolutePath
+        val cmdPrefix = "export LD_LIBRARY_PATH='$libDir':\$LD_LIBRARY_PATH 2>/dev/null; "
+        val diskEsc = esc(target)
+        val tag = " initcall_blacklist=i8042_init"
+
+        // v3.0.60：补丁是写进 qcow2 的持久修改，成功一次后 grub.cfg 里已含参数，
+        // 没必要每次启动都 grep 整个 30GB（那一步才是十几秒~45秒的慢点）。
+        // 标记文件记下每处补丁的【绝对字节偏移】；下次启动只 dd 读 30 字节验证 tag，
+        // 全在就直接免扫放行（毫秒级）。重装系统后 grub.cfg 重建、tag 不在原位，
+        // 校验失败自动回退到下面的完整扫描流程并刷新标记——正确性不受影响。
+        val markF = File(privateDir(ctx), "ok_disk_patch.mark")
+        if (markF.exists()) {
+            val mLines = runCatching { markF.readLines() }.getOrDefault(emptyList())
+            if (mLines.isNotEmpty() && mLines[0].trim() == target) {
+                val pts = mLines.drop(1).mapNotNull { it.trim().toLongOrNull() }.filter { it >= 0 }
+                if (pts.isNotEmpty()) {
+                    val chk = StringBuilder()
+                    for (off in pts) {
+                        // 按 512 扇区 seek（快），读 2 扇区覆盖跨扇区，再按字节截取 30 字节比对。
+                        // 切忌 bs=1 skip=几GB——逐字节跳会慢到数十秒，反而失去免扫意义。
+                        val sec = off / 512
+                        val inSec = off % 512
+                        chk.append("dd if='$diskEsc' bs=512 skip=$sec count=2 2>/dev/null | dd bs=1 skip=$inSec count=30 2>/dev/null | grep -q 'initcall_blacklist=i8042_init' && echo Y; ")
+                    }
+                    val out = RootShell.exec(chk.toString(), timeoutMs = 20000).stdout
+                    val hit = if (out.isEmpty()) 0 else out.split('Y').size - 1
+                    if (hit >= pts.size) return true to "已含补丁（${pts.size}处免扫快速校验通过，跳过全盘扫描）"
+                }
+            }
+        }
+
+        try {
+            // v3.0.59 关键修复：上一版 boot.log 明确报 "窗口超长65>64"——旧逻辑把窗口
+            // 读满 64 扇区后又插入 30 字节 tag，sectors 变 65 就被 `if(sectors>64) continue`
+            // 整窗丢弃，所以永远 patched=0，参数根本没进盘。
+            // 用户提供了 boot 分区 grub.cfg/loader.0 原始内容，确认两点：
+            //  (1) GRUB 菜单标题 "openkylin v3.0 community arm64"(无 sp1) 来自 grub.cfg 的
+            //      15_ostree menuentry；BLS .conf 的 title 是 "v3.0sp1"，菜单里没出现，
+            //      所以真正生效的是 grub.cfg 的 linux 行（BLS options 行也一并处理兜底）。
+            //  (2) 每条 grub.cfg linux 行尾有 " quiet splash loglevel=0 ... resume=UUID=... "
+            //      冗余段(117~132 字节)，足以用 " initcall_blacklist=i8042_init"(30 字节)
+            //      【等长替换】—— 文件总长不变 → 写回扇区数=读入扇区数 → 零越界、绝不破坏
+            //      相邻扇区；quiet 被顺带去掉，内核日志还能显示；参数在 linux 行尾(此行无
+            //      "---")，直接进内核 cmdline。
+            // 特征 "vmlinuz-7.0.0-4-generic root=UUID=" 只出现在 grub.cfg menuentry，
+            // 不会命中 17MB vmlinuz 二进制里的裸 "vmlinuz"。
+            val tagPlain = "initcall_blacklist=i8042_init"
+            val tagBytes = (" $tagPlain").toByteArray(Charsets.ISO_8859_1)
+
+            // 1) grep 精准定位 grub.cfg 的 linux 命令行字节偏移。
+            //    只用 "vmlinuz-7.0.0-4-generic root=UUID=" 这一个特征：它只在 grub.cfg
+            //    的 menuentry 出现；BLS .conf 的 linux 行是 "linux /ostree/.../vmlinuz..."，
+            //    后面直接换行、没有 root=UUID=，所以不会被命中——避免误改 BLS 行。
+            val grepOut = RootShell.exec(
+                "grep -aob 'vmlinuz-7\\.0\\.0-4-generic root=UUID=' '$diskEsc' 2>/dev/null",
+                timeoutMs = 120000).stdout
+            val offs = grepOut.lines().mapNotNull { l ->
+                l.substringBefore(':').trim().toLongOrNull()
+            }.distinct()
+            Log.i(TAG, "openKylin disk grep: ${offs.size} config-line offsets")
+
+            // 2) 偏移映射到窗口起始扇区（前退 16 扇区，读 64 扇区=32KB）
+            val winSet = mutableSetOf<Long>()
+            for (o in offs) winSet.add((o / 512 - 16).coerceAtLeast(0))
+            val wins = winSet.toList().sorted()
+
+            val workDir = File(privateDir(ctx), "_ok_disk3")
+            workDir.mkdirs()
+            workDir.listFiles()?.forEach { runCatching { it.delete() } }
+
+            // 3) 批量读窗口（一次 exec）
+            val readSb = StringBuilder()
+            for (i in wins.indices) {
+                readSb.append("dd if='$diskEsc' of='${workDir.absolutePath}/b$i' bs=512 skip=${wins[i]} count=64 2>/dev/null;\n")
+            }
+            if (readSb.isNotEmpty()) runCatching { RootShell.exec(readSb.toString(), timeoutMs = 120000) }
+
+            var patched = 0
+            var already = 0
+            var scanned = 0
+            var sawOpenkylin = false
+            var lastErr = ""
+            val dumps = StringBuilder()
+            val writeSb = StringBuilder()
+            val markOffsets = mutableListOf<Long>()   // v3.0.60：patch 点绝对字节偏移，写入标记供下次免扫
+
+            for (i in wins.indices) {
+                val f = File(workDir, "b$i")
+                if (!f.exists() || f.length() <= 0) continue
+                scanned++
+                val bytes = try { f.readBytes() } catch (e: Throwable) { continue }
+                if (bytes.size < 512) continue
+                val text = String(bytes, Charsets.ISO_8859_1)   // 1:1 无损，String 索引=字节偏移
+                if (text.contains("openkylin", ignoreCase = true)) sawOpenkylin = true
+
+                var changed = false
+                var pos = 0
+                while (pos < text.length) {
+                    val nl = text.indexOf('\n', pos)
+                    val e = if (nl >= 0) nl else text.length
+                    val line = text.substring(pos, e)
+                    val t = line.trimStart()
+                    val lead = line.length - t.length
+                    val tl = t.lowercase()
+                    val isLinux = tl.startsWith("linux") && t.length > 5 &&
+                        (t[5] == ' ' || t[5] == '\t') &&
+                        !tl.startsWith("linux16") && tl.contains("vmlinuz") && tl.contains("root=uuid=")
+                    if (isLinux) {
+                        if (dumps.length < 2600) dumps.append(t.take(180)).append(" | ")
+                        if (tl.contains(tagPlain)) {
+                            already++
+                            // 已含补丁也记住偏移，供免扫校验（tag 起点 = quiet 之后的位置）
+                            val tp = t.indexOf(tagPlain)
+                            val at = pos + lead + maxOf(0, tp - 1)
+                            markOffsets.add(wins[i] * 512 + at)
+                        } else {
+                            // 等长替换锚点：行尾 " quiet splash"（真实 grub.cfg 都有， spare 117~132 字节）
+                            val q = t.indexOf(" quiet splash")
+                            if (q >= 0) {
+                                val at = pos + lead + q
+                                if (at >= pos && at + tagBytes.size <= e) {
+                                    // 等长覆盖：tagBytes(30) 写入 quiet 起点，尾部到行末补空格，
+                                    // 整行长度完全不变 → 文件长度不变 → 写回扇区数不变，零越界。
+                                    System.arraycopy(tagBytes, 0, bytes, at, tagBytes.size)
+                                    for (k in at + tagBytes.size until e) bytes[k] = 0x20
+                                    markOffsets.add(wins[i] * 512 + at.toLong())
+                                    patched++
+                                    changed = true
+                                } else lastErr = "quiet位置越界(q=$q,e=$e)"
+                            } else lastErr = "linux行无quiet段(可能已改或格式不同)"
+                        }
+                    }
+                    if (nl < 0) break
+                    pos = nl + 1
+                }
+
+                // 等长替换后 bytes.size 未变，写回扇区数恒=读入扇区数，绝不越界
+                if (changed) {
+                    val outF = File(workDir, "w$i")
+                    FileOutputStream(outF).use { it.write(bytes) }
+                    writeSb.append("dd if='${outF.absolutePath}' of='$diskEsc' bs=512 seek=${wins[i]} count=${bytes.size / 512} conv=notrunc;\n")
+                }
+            }
+
+            // 4) 批量写回（一次 exec）
+            if (writeSb.isNotEmpty()) {
+                val wr = RootShell.exec(writeSb.toString(), timeoutMs = 120000)
+                if (wr.code != 0) lastErr = "批量写回失败code=${wr.code}"
+            }
+            workDir.listFiles()?.forEach { runCatching { it.delete() } }
+            runCatching { workDir.delete() }
+
+            // v3.0.60：补丁确认已写盘（本次注入 or 已含），记下每处绝对偏移供下次免扫
+            if (patched > 0 || already > 0) {
+                val sb = StringBuilder().append(target).append('\n')
+                markOffsets.distinct().forEach { sb.append(it).append('\n') }
+                runCatching { markF.writeText(sb.toString()) }
+            }
+
+            val okTag = if (sawOpenkylin) "openKylin盘" else "盘内无openkylin字样"
+            val dumpTag = if (dumps.isNotEmpty()) " 启动行=[$dumps]" else ""
+            val errTag = if (lastErr.isNotEmpty()) "/$lastErr" else ""
+            if (patched > 0) return true to "已给系统盘${patched}行等长注入(grep精准/$okTag/grep${offs.size}处/${wins.size}窗口)$errTag$dumpTag"
+            if (already > 0) return true to "系统盘已含补丁（$already 处，$okTag），无需重复$dumpTag"
+            return false to "系统盘未找到可补丁行（$okTag/grep${offs.size}处/${wins.size}窗口$errTag$dumpTag）"
+        } catch (e: Throwable) {
+            return false to "系统盘补丁异常: ${e.message}"
+        }
+    }
+
+    /**
+     * v3.0.36: openKylin 3.0 SP1 在 Gunyah 下 plymouth 阶段 PID1 崩溃
+     * (Attempted to kill init! exitcode=0xb)。针对 CVE-2026-31600 的
+     * virtio-net SWIOTLB DMA 崩溃路径，关掉 virtio-net 绕开 virtnet_open。
+     *
+     * 关键：判断下沉到核心层 + 基于镜像文件名，不依赖 K_DISTRO，
+     * 覆盖「下载 / 本地导入 / 已有镜像」所有来源，任何启动入口都命中。
+     * v3.0.35 只认 K_DISTRO，本地导入时值为 local 导致漏判 → 兼容从未生效。
+     *
+     * @return 是否命中 openKylin（用于写 boot.log 验证标记）
+     */
+    fun applyOpenKylinCompat(cfg: Config): Boolean {
+        val names = listOf(cfg.cdRom, cfg.systemDisk, cfg.bootDisk, cfg.dataDisk)
+            .filter { it.isNotBlank() }
+            .map { runCatching { java.io.File(it).name }.getOrDefault(it) }
+        val hit = names.any { it.contains("openkylin", ignoreCase = true) }
+        if (hit) {
+            // v3.0.62: 恢复 openKylin 虚拟网卡。v3.0.36 早期误判 virtio-net 会让 ARM64 内核
+            // 崩溃，故强制 cfg.network=false；真正根因后来确认是 i8042_init（已由
+            // initcall_blacklist=i8042_init 根治，与网卡无关）。但这条关网卡一直留着，
+            // 且 startBootExisting()/startBootInstall() 会 saveConfig 把 false 写进 config.json，
+            // 导致每次启动都是"网络开关已关闭，跳过虚拟网卡"→ CMD 无 --net → 客户机无网卡、无网络。
+            // 这里显式设 true 覆盖 config.json 的历史 false（与 prot/mem 同样的手法），
+            // 让 tap/bridge/DHCP/NAT 正常建立，客户机拿到 virtio-net 网卡。
+            cfg.network = true
+            // v3.0.43: 崩溃根因已由 ISO grub.cfg 注入 initcall_blacklist=i8042_init 根治，
+            // 早期为「避开内核崩溃」的降配（3072MB/2核）不再需要，反而让 UKUI 很卡。
+            // 宿主 15G + 大页池 5120MB 已就位，提到 4608MB/4核（留 ~512MB 给 framebuffer
+            // 和池波动，不踩 5120MB 池上限）。显式设值覆盖之前 config.json 的 3072/2 残留。
+            // v3.0.94: 用户开启「虚拟机自定义配置」后，CPU/内存以面板值为准，
+            // 不再强制 4608MB/4 核（群友反馈 4 核带不动，想自己分配到 6-8 核）。
+            // 网络与 prot 仍强制：openKylin 没网是历史 bug，prot=none 会 GH_VM_START ENODEV。
+            if (cfg.customConfig) {
+                Log.i("GunyahManager", "openKylin compat: customConfig=on，保留用户 cpus=${cfg.cpus} / mem=${cfg.memMB}MB")
+            } else {
+                cfg.memMB = 4608
+                cfg.cpus = 4
+            }
+            // v3.0.39: 必须【显式】设回 auto——v3.0.37 把 prot=none 写进了 config.json，
+            // v3.0.38 只删了「强制设 none」代码但没覆盖已存值，loadConfig 读出的仍是 none，
+            // 导致日志首行写着 pseudo、实际三组全走 none（GH_VM_START ENODEV 19）。
+            // none 不走大页池预填充，crosvm 在 hypervisor 层就被拒，VM 根本进不去。
+            // 这里显式写 auto（pseudo 打头，走 LEND 预填充）覆盖残留，VM 才能真正进 guest。
+            cfg.prot = "auto"
+            Log.i("GunyahManager", "openKylin compat applied: net=on / ${cfg.memMB}MB / ${cfg.cpus}cpu / prot=${cfg.prot} / custom=${cfg.customConfig} (names=$names)")
+        }
+        return hit
+    }
+
     fun start(ctx: Context, cfg: Config): Pair<Boolean, String> {
+        // v3.0.48：日志初始化提到最前——旧版清空写在系统盘补丁之后，而补丁扫盘可能
+        // 几十秒，期间 boot.log 一直是空的（用户看到的"392s 转圈 + 空日志"）。
+        // 现在一进 start() 就清空并写首行，补丁/各阶段都往里追加，全程有内容可查。
+        val log = File(privateDir(ctx), "boot.log")
+        val tail = File(privateDir(ctx), BootLog.ROTATED_TAIL)
+        val guard = File(privateDir(ctx), LOG_GUARD_SCRIPT)
+        val guardStop = File(privateDir(ctx), LOG_GUARD_STOP)
+        runCatching { log.writeText("") }
+        runCatching { tail.delete() }
+        runCatching { guardStop.delete() }
+        runCatching { log.appendText("[*] 启动准备中…\n") }
+        // v3.0.36: 所有启动入口统一在此做 openKylin 兼容（基于镜像文件名）。
+        val openKylinCompat = applyOpenKylinCompat(cfg)
+        // v3.0.61：按用户要求，openKylin 的 i8042 补丁【不再在每次启动时扫描】——
+        // grep 整个 30GB qcow2 要 40~80 秒，是进 UEFI 慢的唯一根因。补丁改为独立的
+        // 「修复」按钮：用户选 openKylin 且首次安装/从盘启动时显示，点一次即可持久
+        // 写入 grub.cfg；修过就永久生效，之后启动不再有任何扫描，30 秒内进 UEFI。
+        // 这里只保留内存/CPU/网卡等无 IO 的兼容参数（applyOpenKylinCompat 已做）。
+        val diskPatchMsg = ""
         // v2.0.10：原生显示的 4 路输入 socket 由主程序 root 服务托管（不再用 touchd/TCP）。
         // crosvm 只在启动那一刻 connect 一次，故必须在 exec crosvm **之前**让 root 服务
         // bind+listen 好 4 个 socket。start() 是唯一启动入口且已在后台线程，这里同步等
@@ -4924,16 +5527,26 @@ done
             val (poolOk, poolMsg) = ensurePoolForBoot(cfg.memMB, cfg.hpAcquireMode)
             Log.i("GunyahManager", "pre-boot pool: ok=$poolOk $poolMsg")
         }
+        // v3.0.97：老系统 libbinder_ndk.so 缺 LIBBINDER_NDK36 符号会导致 crosvm
+        // CANNOT LINK EXECUTABLE（黑屏、5 组全挂）。把该调试符号降为弱引用，幂等。
+        weakenCrosvmBinderSymbol(ctx)
+        // v3.1.07：三个启动模式一律用出厂干净的 NVRAM，杜绝系统盘 Windows Boot Manager
+        // 抢引导（PE 装完系统后选 PE 却自动进系统盘）。失败不阻断，脚本有旧兜底。
+        val cleanVars = ensureCleanVars(ctx)
+        if (cleanVars != null) {
+            Log.i(TAG, "clean NVRAM prepared: ${cleanVars.absolutePath}")
+        }
         val script = buildBootScript(ctx, cfg) ?: return false to "[!!] 未检测到工具链 crosvm，请先下载"
-        val log = File(privateDir(ctx), "boot.log")
-        val tail = File(privateDir(ctx), BootLog.ROTATED_TAIL)
-        val guard = File(privateDir(ctx), LOG_GUARD_SCRIPT)
-        val guardStop = File(privateDir(ctx), LOG_GUARD_STOP)
-        // 先清空：自动进入显示器的逻辑靠匹配日志里的「VNC 已监听」，
-        // 上一次启动留下的这行会让它在新机还没起来时就跳转。
-        runCatching { log.writeText("") }
-        runCatching { tail.delete() }
-        runCatching { guardStop.delete() }
+        // v3.0.48：日志已在函数开头初始化，这里只补充兼容/补丁诊断，不再清空。
+        // 自动进入显示器逻辑靠匹配「VNC 已监听」，本轮从头写的日志不会混入上轮内容。
+        if (openKylinCompat) {
+            runCatching { log.appendText("[*] openKylin 兼容模式：${cfg.memMB}MB / ${cfg.cpus} 核 / 保护模式=${cfg.prot}\n") }
+        }
+        if (diskPatchMsg.isNotBlank()) {
+            runCatching { log.appendText("[*] 系统盘补丁：$diskPatchMsg\n") }
+        }
+        // 补丁完成后写一条"准备下发"，让用户知道即将进入 crosvm 阶段
+        runCatching { log.appendText("[*] 前置检查完成，正在下发虚拟机启动…\n") }
         // 投放日志看护脚本（独立进程，只在启动判定结束后按体积轮转）
         runCatching {
             guard.writeText(buildLogGuard(ctx))

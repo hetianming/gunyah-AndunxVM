@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 配置小窗弹出：从中心缩放 0.72→1（过冲回弹）+ 淡入 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/overshoot"
+    android:shareInterpolator="true"
+    android:fillAfter="true">
+    <scale
+        android:fromXScale="0.72" android:toXScale="1.0"
+        android:fromYScale="0.72" android:toYScale="1.0"
+        android:pivotX="50%" android:pivotY="50%"
+        android:duration="380" />
+    <alpha
+        android:fromAlpha="0.0" android:toAlpha="1.0"
+        android:duration="260" />
+</set>

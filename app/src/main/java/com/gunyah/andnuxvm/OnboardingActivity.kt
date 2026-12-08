@@ -21,6 +21,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.gunyah.andnuxvm.core.NiceToast
 import com.gunyah.andnuxvm.core.GunyahManager
 import com.gunyah.andnuxvm.core.RootShell
 import com.gunyah.andnuxvm.ui.Glass
@@ -661,7 +662,7 @@ class OnboardingActivity : Activity() {
                         // 否则不放行，提示具体未就绪项。
                         if (s.allReady && !s.poolNeedReboot) {
                             setRebootPending(false)
-                            Toast.makeText(this@OnboardingActivity, "✓ 全部环境已就绪", Toast.LENGTH_SHORT).show()
+                            NiceToast.makeText(this@OnboardingActivity, "✓ 全部环境已就绪", Toast.LENGTH_SHORT).show()
                             goto(STEP_GUIDE)
                         } else {
                             note.text = if (s.allReady && s.poolNeedReboot)
