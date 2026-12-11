@@ -1306,7 +1306,7 @@ class LinuxHomeActivity : BaseActivity() {
     private fun showHelpDialog() {
         val d = resources.displayMetrics.density
         val lines = listOf(
-            "① 选镜像" to "点「当前镜像」卡 → 先选发行版，再选版本（最新/历史都有）。也可点右侧「本地镜像」用内置文件管理选自己下载的 ISO。",
+            "① 选镜像" to "点「当前镜像」卡 → 先选发行版，再选版本（最新/历史都有）。也可点右侧「本地镜像」用内置文件管理选自己下载的 ISO。文件浏览器下方有快捷目录、路径输入和「↑上级/取消」，点文件夹进入、点镜像文件即选中。",
             "② 下载" to "选版本后后台 16 线程断点续传，灵动岛/圆环显示进度。失败时圆环内点「点击重试」。",
             "③ 新建安装盘" to "点「▶ 启动光盘安装」，若还没有安装盘会自动引导新建（默认 linux-disk）。已存在的盘会直接复用，不会报错。",
             "④ 启动安装" to "装好镜像和安装盘后点「▶ 启动光盘安装」，等待进入 UEFI/GRUB 即自动进原生显示。首次会自动补齐工具链和内核模块。",
@@ -1320,6 +1320,7 @@ class LinuxHomeActivity : BaseActivity() {
             "⑫ 运行环境" to "仅高通骁龙 + Gunyah 设备支持；右上角 ⚙ 查看设备/工具链状态。",
             "⑬ openKylin 修复" to "openKylin（开放麒麟）内核在 Gunyah 下需注入一次兼容参数才能正常启动。选中该系统后，「使用说明」同一行右侧出现红色「⚙ 修复」按钮——点它一次（首次安装修 ISO、从盘启动修系统盘），修好后按钮自动消失、以后无需再点；若首次启动黑屏/卡住，先点此按钮再启动。其余系统无需修复。",
             "⑭ 自定义配置" to "右上角 ⚙ 设置页里打开「虚拟机自定义配置」开关，会弹出配置窗：CPU 1-8 核、运行内存 2048-8192MB 可用长条滑动调节，另有虚拟网卡、虚拟声卡、触摸直通、启动后自动全屏、优先引导（硬盘/光盘）。点「确定」保存（下次启动生效），点「取消」丢弃本次改动并关闭开关。默认关闭=自动配置（openKylin 会强制 4 核）；嫌默认卡就开启手动多分几个核心/内存。",
+            "⑮ VNC 桌面" to "右上角 ⚙ 设置页里打开「启用 VNC 桌面」开关，重启 VM 后生效：虚拟机的画面会通过 VNC 对外提供。本机可用 VNC 客户端连 127.0.0.1:5905；同一 WiFi 下的电脑/其他手机可连「手机IP:5905」远程查看操作（手机IP 在 WiFi 设置里看）。默认关闭=用原生显示（本机直接看画面）。注意：开启后本机屏幕不再直接显示画面，需靠 VNC 客户端观看；不用了就关掉开关并重启 VM 恢复原生显示。",
         )
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1364,6 +1365,7 @@ class LinuxHomeActivity : BaseActivity() {
             "⑨ GPU 显示" to "「启动模式」卡片标题行右侧的「稳定/GPU 3D」按钮切换显示模式（重启 VM 生效）。默认「稳定 simplefb」不依赖驱动；Windows ARM 暂无现成整合显卡驱动，切「GPU 3D·DRM」需自行在 guest 内装驱动，未装时只有 2D/软件渲染甚至黑屏，会自动回退 stable。",
             "⑩ 运行环境" to "仅高通骁龙 + Gunyah 设备支持，需 ROOT。首次使用先到 Linux 页完成工具链补齐与重启模块。右上角 ⚙ 可查看设备/工具链状态。",
             "⑪ 自定义配置" to "右上角 ⚙ 设置页里打开「虚拟机自定义配置」开关，会弹出配置窗：CPU 1-8 核、运行内存 2048-8192MB 可用长条滑动调节，另有虚拟网卡、虚拟声卡、触摸直通、启动后自动全屏、优先引导（硬盘/光盘）。点「确定」保存（下次启动生效），点「取消」丢弃本次改动并关闭开关。默认关闭=自动配置；需要手动多分配核心/内存时开启。",
+            "⑫ VNC 桌面" to "右上角 ⚙ 设置页里打开「启用 VNC 桌面」开关，重启 VM 后生效：Windows 画面通过 VNC 对外提供。本机 VNC 客户端连 127.0.0.1:5905；同一 WiFi 下的电脑/其他手机连「手机IP:5905」可远程查看操作（手机IP 在 WiFi 设置里看）。默认关闭=用原生显示。开启后本机屏幕不再直接显示画面，需靠 VNC 客户端观看；不用了关掉开关并重启 VM 恢复原生显示。",
         )
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2391,6 +2393,50 @@ class LinuxHomeActivity : BaseActivity() {
                     text = "打开 ›"; textSize = 11.5f; setTextColor(C_CY)
                 })
                 card.addView(sshRow)
+
+                // ================= v3.1.09：外部 VNC 桌面开关 =================
+                // 打开后 crosvm VNC server 监听 0.0.0.0:5905，本机与局域网设备都能连。
+                val vncOn = GunyahManager.loadConfig(this@LinuxHomeActivity).let {
+                    it.vnc && it.displayBackend == "vnc" && it.vncHost == "0.0.0.0"
+                }
+                val vncRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, pad(10), 0, pad(4))
+                }
+                val vncTitle = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                vncTitle.addView(TextView(this@LinuxHomeActivity).apply {
+                    text = "启用 VNC 桌面（外部可连接）"; textSize = 12.5f; setTextColor(C_TXT)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                val vncSwitch = IosSwitch().apply { checked = vncOn }
+                vncTitle.addView(vncSwitch)
+                vncRow.addView(vncTitle)
+                val vncHint = TextView(this@LinuxHomeActivity).apply {
+                    text = if (vncOn) "已开启 · 本机 127.0.0.1:5905 或 手机IP:5905 可连接"
+                           else "关闭 · 用原生显示（本机画面，外部不可连）"
+                    textSize = 10.5f; setTextColor(C_SUB)
+                    setPadding(0, pad(3), 0, 0)
+                }
+                vncRow.addView(vncHint)
+                // 点整行也能切换（与开关一致）
+                fun applyVnc(on: Boolean) {
+                    GunyahManager.setExternalVnc(this@LinuxHomeActivity, on)
+                    vncHint.text = if (on) "已开启 · 本机 127.0.0.1:5905 或 手机IP:5905 可连接"
+                                   else "关闭 · 用原生显示（本机画面，外部不可连）"
+                    NiceToast.makeText(
+                        this@LinuxHomeActivity,
+                        if (on) "VNC 桌面已开启，重启 VM 生效" else "已恢复原生显示，重启 VM 生效",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                vncSwitch.onToggle = { on -> applyVnc(on) }
+                vncRow.setOnClickListener {
+                    vncSwitch.checked = !vncSwitch.checked
+                    applyVnc(vncSwitch.checked)
+                }
+                card.addView(vncRow)
 
                 // ================= v3.0.97：虚拟机自定义配置入口（标题行 + 开关，点开弹小窗） =================
                 val cfgEnabled = GunyahManager.loadConfig(this@LinuxHomeActivity).customConfig

@@ -1424,6 +1424,32 @@ object GunyahManager {
     }
 
     /**
+     * v3.1.09：外部 VNC 桌面开关。
+     * 打开：显示后端切到 vnc，并让 VNC server 监听 0.0.0.0:5905 —— 这样本机
+     * （127.0.0.1:5905）和同一 WiFi 下的外部设备（手机IP:5905）都能连。
+     * 原生 android 显示后端下 crosvm 不能同时开 vnc-server（simplefb 单 screen
+     * 只允许一个 exporter），所以必须切 displayBackend=vnc 才能真正起 server。
+     * 关闭：恢复原生显示 + 仅本机监听。
+     * 只改这三个字段，其余配置（盘位/CPU/网络等）一律不动。
+     */
+    fun setExternalVnc(ctx: Context, enabled: Boolean) {
+        val c = loadConfig(ctx)
+        if (enabled) {
+            c.vnc = true
+            c.vncHost = "0.0.0.0"
+            c.displayBackend = "vnc"
+            c.displayBackendMigrated = true // 防止 loadConfig 的一次性迁移把 vnc 切回 android
+            c.autoDisplay = false           // VNC 模式别自动跳进本机显示器页（那里没有内置 viewer）
+        } else {
+            c.vncHost = "127.0.0.1"
+            c.displayBackend = "android"
+            c.displayBackendMigrated = true
+            c.autoDisplay = true            // 恢复原生显示后自动进本机全屏
+        }
+        saveConfig(ctx, c)
+    }
+
+    /**
      * v3.0.94：只回写「虚拟机自定义配置」面板管理的字段。
      * 与 setMmio 同样从磁盘实时 load 再存，避免主界面持有的旧 Config 快照
      * 把用户在镜像映射里刚选好的盘位覆盖掉。
