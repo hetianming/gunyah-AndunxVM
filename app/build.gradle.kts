@@ -13,8 +13,8 @@ android {
         applicationId = "com.gunyah.andnuxvm"
         minSdk = 28
         targetSdk = 28
-        versionCode = 136
-        versionName = "3.1.09"
+        versionCode = 137
+        versionName = "3.1.10"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

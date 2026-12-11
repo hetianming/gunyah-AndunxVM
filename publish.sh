@@ -11,8 +11,8 @@ if [ -z "$TOKEN" ]; then
 fi
 
 REPO="hetianming/gunyah-AndunxVM"
-TAG="v3.1.09"
-APK="releases/AndnuxVM-v3.1.09.apk"
+TAG="v3.1.10"
+APK="releases/AndnuxVM-v3.1.10.apk"
 cd "$(dirname "$0")"
 
 # 无论成功失败，退出时都把 remote 恢复成不带 token 的干净地址
@@ -28,9 +28,10 @@ git push -u origin main
 echo "==> 2/3 创建 Release $TAG"
 BODY="AndnuxVM ${TAG}
 
-本次更新（v3.1.07 → v3.1.09）：
-- 新增「启用 VNC 桌面」开关（设置页内）：打开后 VNC server 监听 0.0.0.0:5905，本机 127.0.0.1:5905 与同一 WiFi 下的外部设备（手机IP:5905）都能连入查看/操作虚拟机；关闭则恢复原生显示。内置/外部两种 VNC 连接方式由同一个开关控制。
-- Linux/Windows 使用说明已同步新增 VNC 桌面条目。
+本次更新（v3.1.09 → v3.1.10）：
+- 修复：群友反馈 v3.1.09 打开「启用 VNC 桌面」开关后，点「启动」会自动把开关关掉。根因是启动流程构造配置时无条件把显示后端写回 android 并保存。v3.1.10 用独立持久字段记录 VNC 开关状态，启动时不再冲掉，开关状态保持。
+- 保留 v3.1.09 的 VNC 桌面开关：打开后 VNC server 监听 0.0.0.0:5905，本机 127.0.0.1:5905 与同一 WiFi 下的外部设备（手机IP:5905）都能连入查看/操作虚拟机；关闭恢复原生显示。
+- Linux/Windows 使用说明已同步补充。
 
 高通 Gunyah + crosvm 运行 Linux ARM64，详见 README。"
 REL=$(curl -sS -X POST -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \

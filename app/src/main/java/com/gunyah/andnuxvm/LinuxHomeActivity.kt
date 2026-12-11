@@ -1320,7 +1320,7 @@ class LinuxHomeActivity : BaseActivity() {
             "⑫ 运行环境" to "仅高通骁龙 + Gunyah 设备支持；右上角 ⚙ 查看设备/工具链状态。",
             "⑬ openKylin 修复" to "openKylin（开放麒麟）内核在 Gunyah 下需注入一次兼容参数才能正常启动。选中该系统后，「使用说明」同一行右侧出现红色「⚙ 修复」按钮——点它一次（首次安装修 ISO、从盘启动修系统盘），修好后按钮自动消失、以后无需再点；若首次启动黑屏/卡住，先点此按钮再启动。其余系统无需修复。",
             "⑭ 自定义配置" to "右上角 ⚙ 设置页里打开「虚拟机自定义配置」开关，会弹出配置窗：CPU 1-8 核、运行内存 2048-8192MB 可用长条滑动调节，另有虚拟网卡、虚拟声卡、触摸直通、启动后自动全屏、优先引导（硬盘/光盘）。点「确定」保存（下次启动生效），点「取消」丢弃本次改动并关闭开关。默认关闭=自动配置（openKylin 会强制 4 核）；嫌默认卡就开启手动多分几个核心/内存。",
-            "⑮ VNC 桌面" to "右上角 ⚙ 设置页里打开「启用 VNC 桌面」开关，重启 VM 后生效：虚拟机的画面会通过 VNC 对外提供。本机可用 VNC 客户端连 127.0.0.1:5905；同一 WiFi 下的电脑/其他手机可连「手机IP:5905」远程查看操作（手机IP 在 WiFi 设置里看）。默认关闭=用原生显示（本机直接看画面）。注意：开启后本机屏幕不再直接显示画面，需靠 VNC 客户端观看；不用了就关掉开关并重启 VM 恢复原生显示。",
+            "⑮ VNC 桌面" to "右上角 ⚙ 设置页里打开「启用 VNC 桌面」开关，重启 VM 后生效：虚拟机的画面会通过 VNC 对外提供。本机可用 VNC 客户端连 127.0.0.1:5905；同一 WiFi 下的电脑/其他手机可连「手机IP:5905」远程查看操作（手机IP 在 WiFi 设置里看）。默认关闭=用原生显示（本机直接看画面）。注意：开启后本机屏幕不再直接显示画面，需靠 VNC 客户端观看；开关状态会持久保存，点「启动」不会被自动关闭，不用了就关掉开关并重启 VM 恢复原生显示。",
         )
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1365,7 +1365,7 @@ class LinuxHomeActivity : BaseActivity() {
             "⑨ GPU 显示" to "「启动模式」卡片标题行右侧的「稳定/GPU 3D」按钮切换显示模式（重启 VM 生效）。默认「稳定 simplefb」不依赖驱动；Windows ARM 暂无现成整合显卡驱动，切「GPU 3D·DRM」需自行在 guest 内装驱动，未装时只有 2D/软件渲染甚至黑屏，会自动回退 stable。",
             "⑩ 运行环境" to "仅高通骁龙 + Gunyah 设备支持，需 ROOT。首次使用先到 Linux 页完成工具链补齐与重启模块。右上角 ⚙ 可查看设备/工具链状态。",
             "⑪ 自定义配置" to "右上角 ⚙ 设置页里打开「虚拟机自定义配置」开关，会弹出配置窗：CPU 1-8 核、运行内存 2048-8192MB 可用长条滑动调节，另有虚拟网卡、虚拟声卡、触摸直通、启动后自动全屏、优先引导（硬盘/光盘）。点「确定」保存（下次启动生效），点「取消」丢弃本次改动并关闭开关。默认关闭=自动配置；需要手动多分配核心/内存时开启。",
-            "⑫ VNC 桌面" to "右上角 ⚙ 设置页里打开「启用 VNC 桌面」开关，重启 VM 后生效：Windows 画面通过 VNC 对外提供。本机 VNC 客户端连 127.0.0.1:5905；同一 WiFi 下的电脑/其他手机连「手机IP:5905」可远程查看操作（手机IP 在 WiFi 设置里看）。默认关闭=用原生显示。开启后本机屏幕不再直接显示画面，需靠 VNC 客户端观看；不用了关掉开关并重启 VM 恢复原生显示。",
+            "⑫ VNC 桌面" to "右上角 ⚙ 设置页里打开「启用 VNC 桌面」开关，重启 VM 后生效：Windows 画面通过 VNC 对外提供。本机 VNC 客户端连 127.0.0.1:5905；同一 WiFi 下的电脑/其他手机连「手机IP:5905」可远程查看操作（手机IP 在 WiFi 设置里看）。默认关闭=用原生显示。开启后本机屏幕不再直接显示画面，需靠 VNC 客户端观看；开关状态会持久保存，点「启动」不会被自动关闭，不用了关掉开关并重启 VM 恢复原生显示。",
         )
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2396,9 +2396,7 @@ class LinuxHomeActivity : BaseActivity() {
 
                 // ================= v3.1.09：外部 VNC 桌面开关 =================
                 // 打开后 crosvm VNC server 监听 0.0.0.0:5905，本机与局域网设备都能连。
-                val vncOn = GunyahManager.loadConfig(this@LinuxHomeActivity).let {
-                    it.vnc && it.displayBackend == "vnc" && it.vncHost == "0.0.0.0"
-                }
+                val vncOn = GunyahManager.loadConfig(this@LinuxHomeActivity).externalVnc
                 val vncRow = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(0, pad(10), 0, pad(4))
@@ -3191,7 +3189,9 @@ class LinuxHomeActivity : BaseActivity() {
             // v3.1.06：自定义配置开启时保留用户设的 CPU/内存，不再用默认值覆盖。
             name = "linux_install"
             if (!customConfig) { memMB = 5120; cpus = 4 }
-            resolution = "720x1584"; displayBackend = "android"
+            resolution = "720x1584"
+            // v3.1.10：用户开了外部 VNC 开关时保留 vnc 后端，别在启动时冲掉（群友反馈开关被自动关闭）
+            if (!externalVnc) displayBackend = "android"
             pciUseToolchainCrosvm = true; audio = true
             applyDisplayMode("linux")
             cdRom = iso; bootDisk = target; bootDiskRo = false
@@ -3209,7 +3209,9 @@ class LinuxHomeActivity : BaseActivity() {
             // v3.1.06：自定义配置开启时保留用户设的 CPU/内存，不再用默认值覆盖。
             name = "linux"
             if (!customConfig) { memMB = 5120; cpus = 4 }
-            resolution = "720x1584"; displayBackend = "android"
+            resolution = "720x1584"
+            // v3.1.10：用户开了外部 VNC 开关时保留 vnc 后端，别在启动时冲掉（群友反馈开关被自动关闭）
+            if (!externalVnc) displayBackend = "android"
             pciUseToolchainCrosvm = true; audio = true
             applyDisplayMode("linux")
             cdRom = ""; bootDisk = ""; systemDisk = booted; systemDiskRo = false
@@ -4054,7 +4056,9 @@ class LinuxHomeActivity : BaseActivity() {
             // 还 saveConfig 写回磁盘，把面板保存的值冲掉。
             name = "win11"
             if (!customConfig) { memMB = 6144; cpus = 4 }
-            resolution = "720x1584"; displayBackend = "android"
+            resolution = "720x1584"
+            // v3.1.10：用户开了外部 VNC 开关时保留 vnc 后端，别在启动时冲掉（群友反馈开关被自动关闭）
+            if (!externalVnc) displayBackend = "android"
             pciUseToolchainCrosvm = true; audio = true; network = true
             applyDisplayMode("win")
             // v3.0.88：三个模式严格对应各自的引导盘——

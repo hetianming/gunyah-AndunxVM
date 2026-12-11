@@ -2934,7 +2934,8 @@ class MainActivity : BaseActivity() {
             }
             mthpMode = p.mthpMode
             mmio = p.mmio
-            displayBackend = "android"   // 原生显示，进去就是桌面
+            // v3.1.10：用户开了外部 VNC 开关时保留 vnc 后端，别在启动时冲掉
+            if (!externalVnc) displayBackend = "android"   // 原生显示，进去就是桌面
             // 统一用工具链自带的 unixnu-bin/crosvm：声音、网络都正常，且它同样
             // 带 AServiceManager_addService + crosvm_display，原生显示可用。
             // 内置自编 crosvm-mmio 仅供 iOS/MMIO 用（virtio-snd/aaudio 音频线程

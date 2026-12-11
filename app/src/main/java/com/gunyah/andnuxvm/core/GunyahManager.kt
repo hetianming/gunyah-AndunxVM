@@ -139,6 +139,13 @@ object GunyahManager {
          * 内存、网络/声音/触摸/自动显示等），且 openKylin 兼容模式不再强制覆盖 CPU/内存。
          */
         var customConfig: Boolean = false,
+        /**
+         * v3.1.10：外部 VNC 桌面开关的独立持久状态。
+         * 与 displayBackend 解耦——displayBackendMigrated 被 saveConfig 无条件写 true，
+         * 无法区分「用户主动开 VNC」，导致启动时构造 Config 写死 displayBackend=android
+         * 把 VNC 开关冲掉。此字段专门记录用户选择，启动时据此决定是否保留 vnc 后端。
+         */
+        var externalVnc: Boolean = false,
         var name: String = "unixnu",
         var gpu: Boolean = true,
         var gpuArg: String = "2d,vulkan=false,displays=[[mode=windowed[720,1584],refresh-rate=120,dpi=[160,160]]]",
@@ -1320,6 +1327,7 @@ object GunyahManager {
             cfg.memMB = j.optInt("memMB", cfg.memMB)
             cfg.cpus = j.optInt("cpus", cfg.cpus)
             cfg.customConfig = j.optBoolean("customConfig", cfg.customConfig)
+            cfg.externalVnc = j.optBoolean("externalVnc", cfg.externalVnc)
             cfg.name = j.optString("name", cfg.name)
             cfg.gpu = j.optBoolean("gpu", cfg.gpu)
             cfg.gpuArg = j.optString("gpuArg", cfg.gpuArg)
@@ -1434,6 +1442,7 @@ object GunyahManager {
      */
     fun setExternalVnc(ctx: Context, enabled: Boolean) {
         val c = loadConfig(ctx)
+        c.externalVnc = enabled             // 独立持久状态：启动时据此决定是否保留 vnc 后端
         if (enabled) {
             c.vnc = true
             c.vncHost = "0.0.0.0"
@@ -1483,6 +1492,7 @@ object GunyahManager {
             put("memMB", cfg.memMB)
             put("cpus", cfg.cpus)
             put("customConfig", cfg.customConfig)
+            put("externalVnc", cfg.externalVnc)
             put("name", cfg.name)
             put("gpu", cfg.gpu)
             put("gpuArg", cfg.gpuArg)
